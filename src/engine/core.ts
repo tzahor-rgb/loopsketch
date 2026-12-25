@@ -56,6 +56,8 @@ export class LoopCore {
   private stopping = false;
   /** After the last bar only echoes and reverb are left, and `playing` is already false. */
   private ringing = false;
+  /** For export: receives every track on its own, before the limiter and without its delay. */
+  taps: [Float32Array, Float32Array][] | null = null;
   private readonly chains: FxChain[];
   private busL = new Float32Array(128);
   private busR = new Float32Array(128);
@@ -78,6 +80,9 @@ export class LoopCore {
 
   /** Constant output delay in frames. */
   get latency() { return this.limiter.delay; }
+
+  /** Something can still be heard, be it only a tail. */
+  get active() { return this.playing || this.ringing; }
 
   private lineFrame(count: number) {
     return this.anchorFrame + Math.round((count - this.anchorCount) * framesPerBar(this.bpm, this.sampleRate));
@@ -106,7 +111,8 @@ export class LoopCore {
     if (!this.playing) this.applyPending();
   }
 
-  play(bar = 0) {
+  /** `solid` leaves out the short fade-in, for exports that start on the first sample. */
+  play(bar = 0, solid = false) {
     this.count = this.anchorCount = this.anchorFrame = this.frame = 0;
     if (this.next?.update) this.update(this.next.update);
     this.next = null;
@@ -119,6 +125,7 @@ export class LoopCore {
       this.chains.forEach(c => c.reset());
       this.env = 0;
     }
+    if (solid) this.env = 1;
     this.ringing = false;
     this.stopping = false;
     this.playing = true;
@@ -195,6 +202,7 @@ export class LoopCore {
   process(left: Float32Array, right: Float32Array) {
     left.fill(0);
     right.fill(0);
+    this.taps?.forEach(([l, r]) => { l.fill(0); r.fill(0); });
     const n = left.length;
     let i = 0;
     while (this.playing && i < n) {
@@ -246,11 +254,13 @@ export class LoopCore {
       // Effects come before volume, pan and mute.
       chain.process(busL, busR, len, pos, !!v);
       let gl = g[0], gr = g[1];
+      const tap = this.taps?.[t];
       for (let k = 0; k < len; k++) {
         gl += (tl - gl) * this.smooth;
         gr += (tr - gr) * this.smooth;
         left[at + k] += busL[k] * gl;
         right[at + k] += busR[k] * gr;
+        if (tap) { tap[0][at + k] = busL[k] * gl * HEADROOM; tap[1][at + k] = busR[k] * gr * HEADROOM; }
       }
       g[0] = Math.abs(tl - gl) < 1e-5 ? tl : gl;
       g[1] = Math.abs(tr - gr) < 1e-5 ? tr : gr;

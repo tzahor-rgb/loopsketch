@@ -83,6 +83,9 @@ export class SessionPlayer {
 
   setFx(i: number, fx: Fx) { this.fx.set(i, fx); this.out.send({ type: 'fx', track: i, fx }); }
 
+  /** Stops the song if it is playing. */
+  halt() { if (this.state.playing) this.out.send({ type: 'stop' }); }
+
   jump(bar: number) { this.out.send({ type: 'jump', bar }); }
 
   /** Loops a sound as it is, without the song. Call prepare() from the tap first. */

@@ -1,21 +1,29 @@
 import './style.css';
-import { analyzer, decode, SAMPLE_RATE } from './engine/audio';
+import { readBackup, writeBackup } from './backup';
+import { analyzer, decode, SAMPLE_RATE, stretcher } from './engine/audio';
+import type { ExportEvent, Exported, ExportRequest } from './engine/export.worker';
+import ExportWorker from './engine/export.worker.ts?worker';
 import { SessionPlayer } from './engine/session';
-import { bpmOf, clampBpm, projectBpm } from './lib/bars';
+import { bpmOf, clampBpm, framesPerBar, loopFrames, projectBpm } from './lib/bars';
 import { demoChords, demoDrums } from './lib/demo';
 import { keyName, sameKey, type Key } from './lib/keys';
 import { freshFx, readFx, type Fx } from './lib/fx';
 import { clampShift, freshPitch, pitchState, toggleLock, type Pitch } from './lib/keysync';
 import { fitLoop, takeRegion } from './lib/loop';
+import { History } from './lib/history';
 import * as S from './lib/song';
-import { protect, store, type Sample } from './store';
+import { fileName } from './lib/wav';
+import { protect, store, type Project, type Sample, type Session } from './store';
 import { $, escape, fmt } from './ui/dom';
 import { Editor } from './ui/editor';
 import { Grid } from './ui/grid';
 import { effectText, EffectSheet } from './ui/effectsheet';
+import { ExportSheet, type ExportChoice } from './ui/exportsheet';
 import { GaterSheet } from './ui/gatersheet';
 import { KeySheet } from './ui/keysheet';
+import { ProjectSheet } from './ui/projectsheet';
 import { SectionSheet } from './ui/sectionsheet';
+import { ShareSheet } from './ui/sharesheet';
 import { Sheet } from './ui/sheet';
 import { TempoSheet } from './ui/temposheet';
 import { TrackPanel } from './ui/trackpanel';
@@ -38,6 +46,9 @@ interface Track {
 }
 
 const player = new SessionPlayer(MAX_TRACKS + 1);
+let project = { id: '', name: '', created: 0 };
+/** All of them as last saved, the open one included. */
+let projects: Project[] = [];
 let tracks: Track[] = [];
 let bars = 32;
 let sections: S.Section[] = [];
@@ -55,7 +66,9 @@ let mode: 'draw' | 'select' = 'draw';
 let range: S.Range | null = null;
 let extending = false;
 let clip: boolean[][] | null = null;
-let undo: S.Song[] = [];
+/** What undo brings back: everything about the project except playback. */
+interface Edit { bpm: number; key: Key | null; keyFrom: string | null; bars: number; sections: S.Section[]; tracks: (Omit<Track, 'sample' | 'source'> & { sample: string })[] }
+const history = new History<Edit>();
 /** Track whose loop is being replaced from the library. */
 let picking: Track | null = null;
 /** Latched library tool: every tap on a loop does this until it is switched off. */
@@ -70,14 +83,14 @@ let preview: { id: string; synced: boolean } | null = null;
 const icon = (paths: string) => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 
 $('#app').innerHTML = `
-  <header><button id="tempo"></button><button id="key"></button><button id="length"></button><button id="view"></button></header>
+  <header><button id="menu" aria-label="Project, export and backup">${icon('<path d="M4 7h16M4 12h16M4 17h16"/>')}</button><button id="tempo"></button><button id="key"></button><button id="length"></button><button id="view"></button></header>
   <p id="message" role="status"></p>
   <main id="grid-view">
     <div class="seg wide" id="pages"></div>
     <div id="grid"></div>
     <div class="tools">
       <div class="seg wide" id="select-tools"><button data-do="copy">Copy</button><button data-do="paste">Paste</button><button data-do="fill">Fill</button><button data-do="clear">Clear</button><button data-do="extend">Extend</button><button data-do="section">Name</button></div>
-      <div class="seg wide"><button data-mode="draw">Draw</button><button data-mode="select">Select</button><button id="loop">Loop</button><button id="undo">Undo</button></div>
+      <div class="seg wide"><button data-mode="draw">Draw</button><button data-mode="select">Select</button><button id="loop">Loop</button><button id="undo" aria-label="Undo">${icon('<path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 0 1 0 11h-4"/>')}</button><button id="redo" aria-label="Redo">${icon('<path d="M16 5l4 4-4 4M20 9H10a5.5 5.5 0 0 0 0 11h4"/>')}</button></div>
     </div>
   </main>
   <main id="library">
@@ -91,7 +104,7 @@ $('#app').innerHTML = `
     <p id="picking"></p>
     <div id="list"></div>
     <p id="storage"></p>
-    <footer>Stage 5 test · v${__APP_VERSION__}</footer>
+    <footer>Stage 6 test · v${__APP_VERSION__}</footer>
     <input id="files" type="file" multiple accept="audio/*,.wav,.wave,.aif,.aiff,.aifc,.mp3" hidden>
     <input id="folder" type="file" webkitdirectory multiple hidden>
   </main>
@@ -164,12 +177,23 @@ function draw() {
   });
   document.querySelectorAll<HTMLElement>('[data-mode]').forEach(b => { if (b.closest('.tools')) b.classList.toggle('on', b.dataset.mode === mode); });
   $('#loop').classList.toggle('on', loop.on);
-  ($('#undo') as HTMLButtonElement).disabled = !undo.length;
+  drawHistory();
   $('#select-tools').hidden = mode !== 'select';
   document.querySelectorAll<HTMLButtonElement>('[data-do]').forEach(b => { b.disabled = !range || (b.dataset.do === 'paste' && !clip); });
   $('[data-do=extend]').classList.toggle('on', extending);
   panel.draw();
   drawPlayhead();
+}
+
+function drawHistory() {
+  ($('#undo') as HTMLButtonElement).disabled = !history.canUndo;
+  ($('#redo') as HTMLButtonElement).disabled = !history.canRedo;
+}
+
+const usedElsewhere = (s: Sample) => projects.filter(p => p.id !== project.id && p.tracks.some(t => t?.sample === s.id));
+function deleteText(s: Sample, n: number) {
+  const also = [n ? (n > 1 ? `its ${n} tracks` : 'its track') : '', usedElsewhere(s).length ? `its tracks in ${usedElsewhere(s).length} other ${usedElsewhere(s).length > 1 ? 'projects' : 'project'}` : ''].filter(Boolean);
+  return `Tap again to delete${also.length ? ` it and ${also.join(' and ')}` : ''}`;
 }
 
 function drawLibrary() {
@@ -187,7 +211,7 @@ function drawLibrary() {
     const on = preview?.id === s.id;
     return `<div class="item"><button class="hear${on ? ' on' : ''}" data-hear="${s.id}" aria-label="${on ? 'Stop preview' : 'Preview'}">${on ? '■' : '▶\uFE0E'}</button>
       <button class="loop${armed === s.id ? ' danger' : ''}" data-id="${s.id}"><b>${escape(s.name)}</b>
-      <span class="${bpmDoubt(s) || keyDoubt(s) ? 'warn' : ''}">${armed === s.id ? `Tap again to delete${n ? ` it and its ${n > 1 ? `${n} tracks` : 'track'}` : ''}` : escape(summary(s))}</span>${n && armed !== s.id ? `<small>${n > 1 ? `${n}× ` : ''}in use</small>` : ''}</button>
+      <span class="${bpmDoubt(s) || keyDoubt(s) ? 'warn' : ''}">${armed === s.id ? deleteText(s, n) : escape(summary(s))}</span>${n && armed !== s.id ? `<small>${n > 1 ? `${n}× ` : ''}in use</small>` : ''}</button>
       <button class="plus" data-add="${s.id}" aria-label="Add as a track"${tracks.length >= MAX_TRACKS || latch || picking ? ' disabled' : ''}>${icon('<path d="M12 5v14M5 12h14"/>')}</button></div>`;
   }).join('') || '<p class="blank">No loops yet. Use the first two buttons to import files or a whole folder.</p>';
   const mb = library.reduce((n, s) => n + s.bytes, 0) / 1e6;
@@ -222,6 +246,21 @@ function drawPlayer() {
 const failed = (what: string) => (err: unknown) =>
   say((err as DOMException)?.name === 'QuotaExceededError' ? 'This device is out of storage space for the app.' : `${what}: ${err instanceof Error ? err.message : err}`);
 
+const session = (): Session => ({
+  bpm: player.bpm, key: projectKey, keyFrom, bars, sections, loop, start: startBar,
+  tracks: tracks.map(t => ({ sample: t.sample.id, volume: t.volume, pan: t.pan, muted: t.muted, solo: t.solo, pitch: t.pitch, cells: t.cells, fx: t.fx })),
+});
+const edit = (): Edit => ({
+  bpm: player.bpm, key: projectKey, keyFrom, bars, sections,
+  tracks: tracks.map(({ source: _, sample, ...t }) => ({ ...t, sample: sample.id })),
+});
+/** Ends an undo step. Changes in quick succession, such as a slider being moved, become one step. */
+function mark() {
+  if (!loaded) return;
+  history.mark(edit());
+  drawHistory();
+}
+
 let loaded = false;
 let saveTimer = 0;
 function saveSession() {
@@ -232,10 +271,12 @@ function writeSession() {
   clearTimeout(saveTimer);
   // Never overwrite saved work with a half-opened session.
   if (!loaded) return;
-  store.saveSession({
-    bpm: player.bpm, key: projectKey, keyFrom, bars, sections, loop, start: startBar,
-    tracks: tracks.map(t => ({ sample: t.sample.id, volume: t.volume, pan: t.pan, muted: t.muted, solo: t.solo, pitch: t.pitch, cells: t.cells, fx: t.fx })),
-  }).catch(failed('Could not save'));
+  mark();
+  const p: Project = { ...project, ...session(), updated: Date.now() }, i = projects.findIndex(x => x.id === p.id);
+  if (i >= 0 && JSON.stringify({ ...projects[i], updated: 0 }) === JSON.stringify({ ...p, updated: 0 })) return;
+  // The list keeps its own copy, so it never changes behind our back.
+  if (i >= 0) projects[i] = structuredClone(p); else projects.push(structuredClone(p));
+  store.saveProject(p).catch(failed('Could not save'));
 }
 
 /* ---------- Sending to the player ---------- */
@@ -252,7 +293,6 @@ const pushGains = () => tracks.forEach(t => player.setGain(t.slot, gainOf(t)));
 
 /* ---------- Song edits ---------- */
 
-const remember = () => { undo.push(song()); if (undo.length > 50) undo.shift(); };
 function putSong(s: S.Song) {
   bars = s.bars;
   sections = s.sections;
@@ -268,8 +308,9 @@ function putSong(s: S.Song) {
 const change = (s: S.Song | null) => {
   if (!s) return say('There is no room for that. A song can be up to 128 bars.');
   say('');
-  remember();
+  mark();
   putSong(s);
+  mark();
 };
 
 function setLoop(from: number, to: number) {
@@ -295,14 +336,14 @@ function goTo(bar: number) {
 }
 
 const grid = new Grid($('#grid'), {
-  strokeStart: remember,
+  strokeStart: mark,
   paint(y, x, on) {
     if (tracks[y].cells[x] === on) return;
     tracks[y].cells = tracks[y].cells.map((v, i) => (i === x ? on : v));
     pushPlan();
     draw();
   },
-  strokeEnd: saveSession,
+  strokeEnd() { mark(); saveSession(); },
   select(r) {
     if (extending && range) {
       r = { top: Math.min(range.top, r.top), bottom: Math.max(range.bottom, r.bottom), from: Math.min(range.from, r.from), to: Math.max(range.to, r.to) };
@@ -311,7 +352,7 @@ const grid = new Grid($('#grid'), {
     draw();
   },
   openTrack: i => panel.show(i),
-  mute(i) { tracks[i].muted = !tracks[i].muted; pushGains(); saveSession(); draw(); },
+  mute(i) { mark(); tracks[i].muted = !tracks[i].muted; pushGains(); mark(); saveSession(); draw(); },
   section: i => sectionSheet.show(i),
   jump: block => goTo(block * S.BLOCK_BARS),
   loopRange: setLoop,
@@ -361,7 +402,6 @@ async function addTrack(s: Sample, saved: Partial<Track> = {}) {
     const slot = Array.from({ length: MAX_TRACKS }, (_, i) => i).find(i => !tracks.some(t => t.slot === i))!;
     const t: Track = { sample: s, source, volume: 0.9, pan: 0, muted: false, solo: false, pitch: freshPitch(), fx: freshFx(), cells: S.row(), ...saved, slot };
     tracks.push(t);
-    undo = [];
     range = null;
     player.setFx(t.slot, t.fx);
     pushVoice(t);
@@ -380,6 +420,7 @@ async function replaceLoop(t: Track, s: Sample) {
     // The blocks and mix stay. The pitch settings belonged to the old loop.
     Object.assign(t, { sample: s, source, pitch: freshPitch() });
     pushVoice(t);
+    mark();
     saveSession();
   } catch (err) {
     failed(`Could not open "${s.name}"`)(err);
@@ -393,6 +434,7 @@ async function addFromLibrary(s: Sample) {
   adding = true;
   const first = !tracks.length, before = tracks.length;
   say('');
+  mark();
   await addTrack(s);
   adding = false;
   if (tracks.length > before) {
@@ -408,19 +450,51 @@ async function addFromLibrary(s: Sample) {
     }
     say(`Added as track ${tracks.length}.${set.length ? ` Project set to ${set.join(', ')}.` : ''}`);
   }
+  mark();
   draw();
   drawLibrary();
 }
 
 function removeTrack(t: Track) {
+  mark();
   tracks = tracks.filter(x => x !== t);
   player.setVoice(t.slot, null);
   player.setFx(t.slot, freshFx()); // fades out its tails
-  undo = [];
   range = null;
   pushGains();
   pushPlan();
+  mark();
   saveSession();
+}
+
+/** Brings back an earlier state. Tracks that stayed keep playing without a break. */
+let restoring = false;
+async function restore(step: () => Edit | null) {
+  if (restoring) return;
+  restoring = true;
+  try {
+    const e = step();
+    if (!e) return;
+    const found: [Track | undefined, Edit['tracks'][number], Sample, Float32Array[]][] = [];
+    for (const t of e.tracks) {
+      const s = library.find(x => x.id === t.sample);
+      if (s) found.push([tracks.find(x => x.slot === t.slot), t, s, await load(s)]);
+    }
+    player.setBpm(e.bpm);
+    projectKey = e.key;
+    keyFrom = e.keyFrom;
+    for (const t of tracks) if (!e.tracks.some(x => x.slot === t.slot)) { player.setVoice(t.slot, null); player.setFx(t.slot, freshFx()); }
+    tracks = found.map(([old, t, sample, source]) => Object.assign(old ?? {} as Track, t, { sample, source }));
+    range = null;
+    tracks.forEach(t => { player.setFx(t.slot, t.fx); pushVoice(t); });
+    pushGains();
+    putSong({ bars: e.bars, sections: e.sections, rows: tracks.map(t => t.cells) });
+    drawLibrary();
+  } catch (err) {
+    failed('Could not undo')(err);
+  } finally {
+    restoring = false;
+  }
 }
 
 function setPitch(i: number, change: (t: Track) => Pitch) {
@@ -508,7 +582,14 @@ function deleteLoop(s: Sample) {
   library = library.filter(x => x !== s);
   if (keyFrom === s.id) keyFrom = null;
   tracks.filter(t => t.sample.id === s.id).forEach(removeTrack);
+  for (const p of usedElsewhere(s)) {
+    p.tracks = p.tracks.filter(t => t?.sample !== s.id);
+    if (p.keyFrom === s.id) p.keyFrom = null;
+    store.saveProject(p).catch(failed('Could not save'));
+  }
   store.remove(s.id).catch(failed('Could not delete'));
+  // Its tracks cannot come back.
+  history.reset(edit());
   writeSession();
   draw();
   drawLibrary();
@@ -564,6 +645,173 @@ const keySheet = new KeySheet({
     drawLibrary();
   },
 });
+
+/* ---------- Projects ---------- */
+
+const newest = () => [...projects].sort((a, b) => b.updated - a.updated)[0] as Project | undefined;
+function freshProject(): Project {
+  let n = projects.length + 1;
+  while (projects.some(p => p.name === `Project ${n}`)) n++;
+  return { id: crypto.randomUUID(), name: `Project ${n}`, created: Date.now(), updated: Date.now(), bpm: 120, tracks: [] };
+}
+
+/** One thing at a time, with errors shown where the user is looking. */
+let changing = false;
+async function projectJob(what: string, work: () => Promise<unknown>) {
+  if (changing) return;
+  changing = true;
+  projectSheet.status('One moment…');
+  try {
+    await work();
+    projectSheet.status('');
+  } catch (err) {
+    projectSheet.status((err as DOMException)?.name === 'QuotaExceededError' ? 'This device is out of storage space for the app.' : `${what}: ${err instanceof Error ? err.message : err}`);
+  } finally {
+    changing = false;
+    projectSheet.draw();
+  }
+}
+async function switchTo(p: Project) {
+  say('');
+  await openProject(p);
+  view = 'grid';
+  draw();
+  projectSheet.close();
+}
+
+const shareSheet = new ShareSheet();
+const projectSheet: ProjectSheet = new ProjectSheet({
+  current: () => project.id,
+  list: () => [...projects].sort((a, b) => b.updated - a.updated),
+  open(id) {
+    const p = projects.find(x => x.id === id);
+    if (id === project.id || !p) projectSheet.close(); else void projectJob('Could not open the project', () => switchTo(p));
+  },
+  create: () => void projectJob('Could not make a project', () => switchTo(freshProject())),
+  rename(name) { project.name = name; writeSession(); },
+  duplicate: () => void projectJob('Could not duplicate', async () => {
+    writeSession();
+    const base = `${project.name.replace(/ copy( \d+)?$/, '')} copy`;
+    let name = base;
+    for (let n = 2; projects.some(p => p.name === name); n++) name = `${base} ${n}`;
+    await switchTo({ ...structuredClone(projects.find(p => p.id === project.id)!), id: crypto.randomUUID(), name, created: Date.now() });
+    say(`This is now "${name}". The original is untouched.`);
+  }),
+  remove: id => void projectJob('Could not delete', async () => {
+    projects = projects.filter(p => p.id !== id);
+    if (id === project.id) {
+      // Keeps the deleted project from being saved again.
+      loaded = false;
+      await openProject(newest() ?? freshProject());
+    }
+    await store.removeProject(id);
+  }),
+  export: () => exportSheet.show(),
+  backup: () => void projectJob('Could not make the backup', async () => {
+    writeSession();
+    const p = projects.find(x => x.id === project.id)!, used = library.filter(s => p.keyFrom === s.id || p.tracks.some(t => t?.sample === s.id));
+    const d = new Date(), day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+    const file = new File([await writeBackup(p, used, store.file)], `${fileName(p.name)} backup ${day}.zip`, { type: 'application/zip' });
+    await shareSheet.show('Backup', `"${p.name}" with ${used.length} ${used.length === 1 ? 'loop' : 'loops'}. Keep it outside this phone, for example in Google Drive.`, [{ file }], file.name);
+  }),
+  restore: file => void projectJob('Could not restore', async () => {
+    const { project: p, added } = await readBackup(file, library, async (s, data) => { await store.add(s, data); library.push(s); }, () => crypto.randomUUID());
+    library.sort((a, b) => b.added - a.added);
+    if (projects.some(x => x.name === p.name)) p.name = `${p.name} restored`;
+    await switchTo(p);
+    say(`Restored "${p.name}"${added.length ? ` and ${added.length} ${added.length === 1 ? 'loop' : 'loops'}` : ''}.`);
+  }),
+});
+
+/* ---------- Export ---------- */
+
+const soundsIn = (t: Track, from: number, to: number) => t.cells.slice(Math.floor(from / S.BLOCK_BARS), Math.ceil(to / S.BLOCK_BARS)).some(Boolean);
+const lastBar = () => {
+  const end = bars / S.BLOCK_BARS;
+  return Math.max(0, ...tracks.filter(audible).map(t => t.cells.slice(0, end).lastIndexOf(true) + 1)) * S.BLOCK_BARS;
+};
+
+/** Removes files of earlier exports. They were only kept to be shared. */
+async function clearExports() {
+  try {
+    const root = await navigator.storage.getDirectory(), names: string[] = [];
+    for await (const name of (root as unknown as { keys(): AsyncIterable<string> }).keys()) if (name.startsWith('export-')) names.push(name);
+    for (const n of names) await root.removeEntry(n, { recursive: true }).catch(() => {});
+  } catch { /* no file access, nothing to remove */ }
+}
+
+let stopExport: (() => void) | null = null;
+const exportSheet = new ExportSheet(() => ({
+  bars, used: lastBar(), loop: loop.on ? [loop.from * S.BLOCK_BARS, loop.to * S.BLOCK_BARS] : null,
+  describe: (from, to) => {
+    const there = tracks.filter(t => soundsIn(t, from, to)), heard = there.filter(audible).length;
+    return { seconds: ((to - from) * framesPerBar(player.bpm, SAMPLE_RATE)) / SAMPLE_RATE, tracks: heard, muted: there.length - heard };
+  },
+}), c => void runExport(c), () => stopExport?.());
+
+async function runExport(c: ExportChoice) {
+  if (stopExport) return;
+  let stopped = false, worker: Worker | null = null, lock: { release(): Promise<void> } | null = null;
+  let abort = () => {};
+  stopExport = () => { stopped = true; worker?.terminate(); abort(); };
+  exportSheet.status('');
+  exportSheet.progress({ text: 'Preparing the loops…', value: 0 });
+  stopPreview();
+  player.halt();
+  try {
+    // Keeps the screen on where that is possible.
+    lock = await (navigator as unknown as { wakeLock?: { request(t: string): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen').catch(() => null) ?? null;
+    await clearExports();
+    const bpm = player.bpm, chosen = tracks.filter(t => audible(t) && soundsIn(t, c.from, c.to));
+    const done = new Map<string, Float32Array[]>(), loops: { channels: Float32Array[]; bars: number }[] = [];
+    for (const [i, t] of chosen.entries()) {
+      const fit = fitOf(t.sample), type = typeOf(t.sample), shift = pitchOf(t).shift, id = [t.sample.id, shift].join();
+      if (!done.has(id)) done.set(id, await stretcher.run({
+        channels: takeRegion(t.source, fit.frames, SAMPLE_RATE), sourceFrames: fit.frames,
+        outFrames: loopFrames(fit.bars, bpm, SAMPLE_RATE), character: type, shift, sampleRate: SAMPLE_RATE,
+      }));
+      if (stopped) return;
+      loops.push({ channels: done.get(id)!, bars: fit.bars });
+      exportSheet.progress({ text: 'Preparing the loops…', value: (0.1 * (i + 1)) / chosen.length });
+    }
+    const title = fileName(project.name), whole = c.from === 0 && c.to === lastBar(), part = whole ? '' : ` bars ${c.from + 1}-${c.to}`;
+    const info = `${fmt(bpm)} BPM${projectKey ? ` ${keyName(projectKey).replace('♯', '#').replace('♭', 'b')}` : ''}${part}`;
+    const stemNames = chosen.map(t => `${title} - ${String(tracks.indexOf(t) + 1).padStart(2, '0')} ${fileName(t.sample.name.replace(/\.[A-Za-z0-9]{2,4}$/, ''))} - ${info}.wav`);
+    const request: ExportRequest = {
+      dir: `export-${Date.now()}`, mixName: `${title} - Mix - ${info}.wav`, stemNames,
+      job: {
+        sampleRate: SAMPLE_RATE, bpm, from: c.from, to: c.to, tail: c.tail, mix: c.mix, stems: !c.stems ? 'none' : c.effects ? 'effects' : 'dry',
+        tracks: chosen.map((t, i) => ({ loop: loops[i], cells: t.cells, gain: gainOf(t), fx: t.fx })),
+      },
+    };
+    const files = await new Promise<Exported[]>((ok, fail) => {
+      abort = () => fail(new Error('stopped'));
+      worker = new ExportWorker();
+      worker.onerror = () => fail(new Error('the export stopped unexpectedly'));
+      worker.onmessage = (e: MessageEvent<ExportEvent>) => {
+        const m = e.data;
+        if ('progress' in m) exportSheet.progress({ text: `Rendering, ${Math.round(m.progress * 100)}%`, value: 0.1 + 0.9 * m.progress });
+        else if ('files' in m) ok(m.files); else fail(new Error(m.error));
+      };
+      worker.postMessage(request, [...new Set(loops.flatMap(l => l.channels.map(x => x.buffer as ArrayBuffer)))]);
+    });
+    const folder = files.some(f => !f.blob) ? await (await navigator.storage.getDirectory()).getDirectoryHandle(request.dir) : null;
+    const ready = [];
+    for (const f of files) ready.push({ crc: f.crc, file: new File([f.blob ?? await (await folder!.getFileHandle(f.name)).getFile()], f.name, { type: 'audio/wav' }) });
+    if (stopped) return;
+    const seconds = (ready[0].file.size - 44) / 6 / SAMPLE_RATE, loud = files.filter(f => f.over);
+    exportSheet.close();
+    await shareSheet.show('Export ready', `${ready.length} ${ready.length === 1 ? 'file' : 'files'}, ${ready.length > 1 ? 'each ' : ''}${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(1).padStart(4, '0')} long.`
+      + (loud.length ? ` Too loud and slightly distorted: ${loud.map(f => f.name.split(' - ')[1]).join(', ')}. Lower the volume of the track and export again.` : ''), ready, `${title} - ${info}.zip`);
+  } catch (err) {
+    if (!stopped) exportSheet.status(`The export did not work: ${err instanceof Error ? err.message : err}`);
+  } finally {
+    (worker as Worker | null)?.terminate();
+    void lock?.release().catch(() => {});
+    stopExport = null;
+    exportSheet.progress(null);
+  }
+}
 
 /* ---------- Library ---------- */
 
@@ -681,7 +929,9 @@ $('#loop').onclick = () => {
   if (loop.on) { loop.on = false; pushPlan(); saveSession(); draw(); } else if (range) setLoop(range.from, range.to + 1);
   else { loop.on = true; pushPlan(); saveSession(); draw(); }
 };
-$('#undo').onclick = () => { const s = undo.pop(); if (s) putSong(s); };
+$('#undo').onclick = () => { mark(); void restore(() => history.undo()); };
+$('#redo').onclick = () => { mark(); void restore(() => history.redo()); };
+$('#menu').onclick = () => { writeSession(); projectSheet.show(); };
 
 $('#import').onclick = () => el.files.click();
 $('#import-folder').onclick = () => el.folder.click();
@@ -722,38 +972,64 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 
 /* ---------- Start ---------- */
 
-async function start() {
-  const [samples, session] = await Promise.all([store.samples(), store.session()]);
-  library = samples.sort((a, b) => b.added - a.added);
-  isProtected = await protect(false);
-  if (!session) {
-    for (const [demo, name, make] of [['chords', 'Demo chords 100 BPM', demoChords], ['drums', 'Demo drums 124 BPM', demoDrums]] as const) {
-      const audio = make(SAMPLE_RATE);
-      const auto = await analyzer.run({ name, channels: audio, sampleRate: SAMPLE_RATE });
-      const s: Sample = { id: `demo-${demo}`, name, added: demo === 'drums' ? 1 : 0, bytes: 0, frames: audio[0].length, auto, manual: {}, demo };
-      await store.add(s);
-      library.unshift(s);
-    }
-    for (const s of library.slice(0, 2)) await addTrack(s, { cells: S.row(true) });
-  } else {
-    player.setBpm(session.bpm);
-    projectKey = session.key ?? null;
-    keyFrom = session.keyFrom ?? null;
-    bars = session.bars ?? 32;
-    sections = session.sections ?? [];
-    loop = session.loop ?? loop;
-    startBar = session.start ?? 0;
-    // One after the other, to keep the order and spare memory.
-    for (const t of session.tracks) {
-      const s = t && library.find(x => x.id === t.sample);
-      if (!t || !s) continue;
-      const { sample: _, ...saved } = t;
-      await addTrack(s, { ...saved, pitch: t.pitch ?? freshPitch(), fx: readFx(t.fx), cells: t.cells ?? S.row(true) });
-    }
+/** Puts a saved project on the screen and into the player. */
+async function openProject(p: Project) {
+  writeSession();
+  loaded = false;
+  clearTimeout(saveTimer);
+  stopPreview();
+  player.halt();
+  tracks.forEach(t => { player.setVoice(t.slot, null); player.setFx(t.slot, freshFx()); });
+  tracks = [];
+  project = { id: p.id, name: p.name, created: p.created };
+  player.setBpm(p.bpm);
+  projectKey = p.key ?? null;
+  keyFrom = p.keyFrom ?? null;
+  bars = p.bars ?? 32;
+  sections = p.sections ?? [];
+  loop = p.loop ?? { on: false, from: 0, to: 1 };
+  startBar = p.start ?? 0;
+  page = Math.floor(startBar / 32);
+  mode = 'draw';
+  range = clip = picking = latch = armed = null;
+  extending = false;
+  let missing = 0;
+  // One after the other, to keep the order and spare memory.
+  for (const t of structuredClone(p.tracks)) {
+    const s = t && library.find(x => x.id === t.sample);
+    if (!t || !s) { missing++; continue; }
+    const { sample: _, ...saved } = t;
+    await addTrack(s, { ...saved, pitch: t.pitch ?? freshPitch(), fx: readFx(t.fx), cells: t.cells ?? S.row(true) });
   }
-  undo = [];
+  if (missing) say(`${missing} ${missing === 1 ? 'track' : 'tracks'} could not be opened, because the loop is no longer here.`);
   loaded = true;
+  history.reset(edit());
   pushPlan();
+  store.setCurrent(p.id).catch(failed('Could not save'));
+  writeSession();
+  draw();
+  drawLibrary();
+  drawPlayer();
+}
+
+async function start() {
+  void clearExports();
+  const [samples, saved, last] = await Promise.all([store.samples(), store.projects(), store.current()]);
+  library = samples.sort((a, b) => b.added - a.added);
+  projects = saved;
+  isProtected = await protect(false);
+  if (projects.length) return openProject(projects.find(p => p.id === last) ?? newest()!);
+  const old = await store.session();
+  if (old) return openProject({ ...freshProject(), ...old });
+  for (const [demo, name, make] of [['chords', 'Demo chords 100 BPM', demoChords], ['drums', 'Demo drums 124 BPM', demoDrums]] as const) {
+    const audio = make(SAMPLE_RATE);
+    const auto = await analyzer.run({ name, channels: audio, sampleRate: SAMPLE_RATE });
+    const s: Sample = { id: `demo-${demo}`, name, added: demo === 'drums' ? 1 : 0, bytes: 0, frames: audio[0].length, auto, manual: {}, demo };
+    await store.add(s);
+    library.unshift(s);
+  }
+  const demo = (id: string) => ({ sample: id, volume: 0.9, muted: false, cells: S.row(true) });
+  await openProject({ ...freshProject(), tracks: [demo('demo-drums'), demo('demo-chords')] });
 }
 
 draw();

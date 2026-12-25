@@ -1,4 +1,4 @@
-/** Everything kept on the device: original files, their settings and the current session. */
+/** Everything kept on the device: original files, their settings and the projects. */
 import type { Fx } from './lib/fx';
 import type { Key } from './lib/keys';
 import type { Pitch } from './lib/keysync';
@@ -29,6 +29,7 @@ export interface Session {
   loop?: { on: boolean; from: number; to: number };
   start?: number;
 }
+export interface Project extends Session { id: string; name: string; created: number; updated: number }
 
 let opening: Promise<IDBDatabase> | null = null;
 const open = () => (opening ??= new Promise<IDBDatabase>((ok, fail) => {
@@ -76,8 +77,13 @@ export const store = {
     tx.objectStore('samples').delete(id);
     tx.objectStore('files').delete(id);
   }),
+  /** The only project of versions before 0.6. */
   session: () => run<Session | undefined>(['state'], 'readonly', tx => tx.objectStore('state').get('session')),
-  saveSession: (s: Session) => run<unknown>(['state'], 'readwrite', tx => { tx.objectStore('state').put(s, 'session'); }),
+  projects: () => run<Project[]>(['state'], 'readonly', tx => tx.objectStore('state').getAll(IDBKeyRange.bound('project:', 'project;'))),
+  current: () => run<string | undefined>(['state'], 'readonly', tx => tx.objectStore('state').get('current')),
+  setCurrent: (id: string) => run<unknown>(['state'], 'readwrite', tx => { tx.objectStore('state').put(id, 'current'); }),
+  saveProject: (p: Project) => run<unknown>(['state'], 'readwrite', tx => { tx.objectStore('state').put(p, `project:${p.id}`); }),
+  removeProject: (id: string) => run<unknown>(['state'], 'readwrite', tx => { tx.objectStore('state').delete(`project:${id}`); }),
 };
 
 /** Asks the browser not to clear our data. Returns whether it agreed. */
