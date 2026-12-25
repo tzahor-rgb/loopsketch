@@ -9,6 +9,8 @@ A sketchbook for loop-based tracks. Installable web app for iPhone Safari. Audio
 | Component | Use | License |
 |---|---|---|
 | Signalsmith Stretch 1.3.2 | Time-stretching (shipped, in `vendor/`) | MIT |
+| als-parser 1.2.0 test set, by Shresth Agrawal | Template for the Ableton Live export (shipped, `vendor/live-set.xml`, personal data removed) | ISC |
+| ableton-als | Checks the Live export (tests only) | MIT |
 | Vite, Vitest | Build and tests only | MIT |
 | TypeScript | Build only | Apache-2.0 |
 

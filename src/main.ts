@@ -12,6 +12,7 @@ import { clampShift, freshPitch, pitchState, toggleLock, type Pitch } from './li
 import { fitLoop, takeRegion } from './lib/loop';
 import { History } from './lib/history';
 import * as S from './lib/song';
+import { liveProject } from './lib/live';
 import { fileName } from './lib/wav';
 import { protect, store, type Project, type Sample, type Session } from './store';
 import { $, escape, fmt } from './ui/dom';
@@ -725,6 +726,7 @@ const projectSheet: ProjectSheet = new ProjectSheet({
 
 /* ---------- Export ---------- */
 
+const niceName = (s: Sample) => s.name.replace(/\.[A-Za-z0-9]{2,4}$/, '').replace(/_/g, ' ');
 const soundsIn = (t: Track, from: number, to: number) => t.cells.slice(Math.floor(from / S.BLOCK_BARS), Math.ceil(to / S.BLOCK_BARS)).some(Boolean);
 const lastBar = () => {
   const end = bars / S.BLOCK_BARS;
@@ -776,11 +778,11 @@ async function runExport(c: ExportChoice) {
     }
     const title = fileName(project.name), whole = c.from === 0 && c.to === lastBar(), part = whole ? '' : ` bars ${c.from + 1}-${c.to}`;
     const info = `${fmt(bpm)} BPM${projectKey ? ` ${keyName(projectKey).replace('♯', '#').replace('♭', 'b')}` : ''}${part}`;
-    const stemNames = chosen.map(t => `${title} - ${String(tracks.indexOf(t) + 1).padStart(2, '0')} ${fileName(t.sample.name.replace(/\.[A-Za-z0-9]{2,4}$/, ''))} - ${info}.wav`);
+    const stemNames = chosen.map(t => `${title} - ${String(tracks.indexOf(t) + 1).padStart(2, '0')} ${fileName(niceName(t.sample))} - ${info}.wav`);
     const request: ExportRequest = {
       dir: `export-${Date.now()}`, mixName: `${title} - Mix - ${info}.wav`, stemNames,
       job: {
-        sampleRate: SAMPLE_RATE, bpm, from: c.from, to: c.to, tail: c.tail, mix: c.mix, stems: !c.stems ? 'none' : c.effects ? 'effects' : 'dry',
+        sampleRate: SAMPLE_RATE, bpm, from: c.from, to: c.to, tail: c.tail, mix: c.mix, stems: !c.stems && !c.live ? 'none' : c.effects ? 'effects' : 'dry',
         tracks: chosen.map((t, i) => ({ loop: loops[i], cells: t.cells, gain: gainOf(t), fx: t.fx })),
       },
     };
@@ -796,10 +798,16 @@ async function runExport(c: ExportChoice) {
       worker.postMessage(request, [...new Set(loops.flatMap(l => l.channels.map(x => x.buffer as ArrayBuffer)))]);
     });
     const folder = files.some(f => !f.blob) ? await (await navigator.storage.getDirectory()).getDirectoryHandle(request.dir) : null;
-    const ready = [];
-    for (const f of files) ready.push({ crc: f.crc, file: new File([f.blob ?? await (await folder!.getFileHandle(f.name)).getFile()], f.name, { type: 'audio/wav' }) });
+    const all = [];
+    for (const f of files) all.push({ crc: f.crc, file: new File([f.blob ?? await (await folder!.getFileHandle(f.name)).getFile()], f.name, { type: 'audio/wav' }) });
+    const ready: { file: File; crc?: number }[] = c.stems ? [...all] : all.slice(0, c.mix ? 1 : 0);
+    if (c.live) {
+      const parts = all.slice(c.mix ? 1 : 0).map((x, i) => ({ name: niceName(chosen[i].sample), number: tracks.indexOf(chosen[i]) + 1, data: x.file, crc: x.crc }));
+      const name = `${title}${part}`;
+      ready.push({ file: new File([await liveProject(name, bpm, SAMPLE_RATE, parts)], `${name} - Ableton Live.zip`, { type: 'application/zip' }) });
+    }
     if (stopped) return;
-    const seconds = (ready[0].file.size - 44) / 6 / SAMPLE_RATE, loud = files.filter(f => f.over);
+    const seconds = (all[0].file.size - 44) / 6 / SAMPLE_RATE, loud = files.filter(f => f.over);
     exportSheet.close();
     await shareSheet.show('Export ready', `${ready.length} ${ready.length === 1 ? 'file' : 'files'}, ${ready.length > 1 ? 'each ' : ''}${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(1).padStart(4, '0')} long.`
       + (loud.length ? ` Too loud and slightly distorted: ${loud.map(f => f.name.split(' - ')[1]).join(', ')}. Lower the volume of the track and export again.` : ''), ready, `${title} - ${info}.zip`);

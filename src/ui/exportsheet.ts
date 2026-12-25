@@ -1,7 +1,7 @@
 import { $ } from './dom';
 import { Sheet } from './sheet';
 
-export interface ExportChoice { from: number; to: number; mix: boolean; stems: boolean; effects: boolean; tail: boolean }
+export interface ExportChoice { from: number; to: number; mix: boolean; stems: boolean; live: boolean; effects: boolean; tail: boolean }
 interface Source {
   /** Bars are counted from 0, ends are exclusive. */
   bars: number;
@@ -16,6 +16,7 @@ export class ExportSheet {
   private range: 'song' | 'loop' | 'custom' = 'song';
   private mix = true;
   private stems = false;
+  private live = false;
   private effects = true;
   private tail = true;
   private busy = false;
@@ -25,7 +26,7 @@ export class ExportSheet {
         <div class="ranges"><button data-range="song"><b>Whole song</b><span></span></button><button data-range="loop"><b>Current loop</b><span></span></button><button data-range="custom"><b>Choose bars</b><span>Type the first and last bar</span></button></div>
         <div class="custom"><label>From bar<input class="num from" inputmode="numeric" autocomplete="off"></label><label>To bar<input class="num to" inputmode="numeric" autocomplete="off"></label></div></div>
       <div class="field"><div class="label"><span>Files</span></div>
-        <div class="seg wide"><button class="mix">Mix</button><button class="stems">Stems</button></div>
+        <div class="seg wide"><button class="mix">Mix</button><button class="stems">Stems</button><button class="live">Ableton Live</button></div>
         <button class="stem-fx wide"></button></div>
       <button class="tail wide"></button>
       <p class="note sum"></p>
@@ -46,15 +47,15 @@ export class ExportSheet {
         if (this.range === 'custom') $<HTMLInputElement>('.from', r).focus();
       };
     });
-    const flip = (sel: string, key: 'mix' | 'stems' | 'effects' | 'tail') => { $(sel, r).onclick = () => { this[key] = !this[key]; this.draw(); }; };
-    flip('.mix', 'mix'); flip('.stems', 'stems'); flip('.stem-fx', 'effects'); flip('.tail', 'tail');
+    const flip = (sel: string, key: 'mix' | 'stems' | 'live' | 'effects' | 'tail') => { $(sel, r).onclick = () => { this[key] = !this[key]; this.draw(); }; };
+    flip('.mix', 'mix'); flip('.stems', 'stems'); flip('.live', 'live'); flip('.stem-fx', 'effects'); flip('.tail', 'tail');
     for (const sel of ['.from', '.to']) {
       const input = $<HTMLInputElement>(sel, r);
       input.onfocus = () => input.select();
       input.oninput = () => this.draw();
       input.onkeydown = e => { if (e.key === 'Enter') input.blur(); };
     }
-    $('.go', r).onclick = () => { const x = this.bars(); if (typeof x !== 'string') this.run({ from: x[0], to: x[1], mix: this.mix, stems: this.stems, effects: this.effects, tail: this.tail }); };
+    $('.go', r).onclick = () => { const x = this.bars(); if (typeof x !== 'string') this.run({ from: x[0], to: x[1], mix: this.mix, stems: this.stems, live: this.live, effects: this.effects, tail: this.tail }); };
     $('.cancel', r).onclick = () => this.stop();
     this.sheet.root.addEventListener('close', () => { if (this.busy) this.stop(); });
   }
@@ -104,20 +105,23 @@ export class ExportSheet {
     const on = (sel: string, v: boolean, text?: string) => { const b = $(sel, r); b.classList.toggle('on', v); b.setAttribute('aria-pressed', String(v)); if (text) b.textContent = text; };
     on('.mix', this.mix);
     on('.stems', this.stems);
-    on('.stem-fx', this.effects, this.effects ? 'Stems with effects' : 'Stems without effects');
-    $('.stem-fx', r).hidden = !this.stems;
+    on('.live', this.live);
+    on('.stem-fx', this.effects, `${this.stems ? 'Stems' : 'Tracks'} with${this.effects ? '' : 'out'} effects`);
+    $('.stem-fx', r).hidden = !this.stems && !this.live;
     on('.tail', this.tail, this.tail ? 'Echo and reverb ring out after the last bar' : 'Ends exactly on the last bar');
     const go = $<HTMLButtonElement>('.go', r);
     go.disabled = true;
     go.textContent = 'Export';
     const sum = $('.sum', r);
     if (typeof x === 'string') { sum.textContent = x; return; }
-    const d = s.describe(...x), n = (this.mix ? 1 : 0) + (this.stems ? d.tracks : 0);
+    const d = s.describe(...x), n = (this.mix ? 1 : 0) + (this.stems ? d.tracks : 0) + (this.live ? 1 : 0);
+    const audio = (this.mix ? 1 : 0) + (this.stems ? d.tracks : 0) + (this.live ? d.tracks : 0);
     if (!d.tracks) { sum.textContent = 'No track can be heard in these bars.'; return; }
-    if (!n) { sum.textContent = 'Choose Mix, Stems or both.'; return; }
+    if (!n) { sum.textContent = 'Choose Mix, Stems or Ableton Live.'; return; }
     const time = `${Math.floor(d.seconds / 60)}:${String(Math.round(d.seconds % 60)).padStart(2, '0')}`;
-    sum.textContent = `${span(...x)}, ${time}. WAV, 24-bit, 48 kHz, about ${Math.max(1, Math.round(d.seconds * 0.288 * n))} MB.`
+    sum.textContent = `${span(...x)}, ${time}. WAV, 24-bit, 48 kHz, about ${Math.max(1, Math.round(d.seconds * 0.288 * audio))} MB.`
       + (this.stems ? ' All stems start at the first bar and have the same length, silence included.' : '')
+      + (this.live ? ' The Live project is a ZIP with every track in place. Unpack it on the computer, then open the .als file.' : '')
       + (d.muted ? ` ${d.muted} muted ${d.muted === 1 ? 'track is' : 'tracks are'} left out.` : '');
     go.textContent = n === 1 ? 'Export 1 file' : `Export ${n} files`;
     go.disabled = false;
