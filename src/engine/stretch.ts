@@ -1,4 +1,5 @@
 import type { StretchModule } from '../../vendor/signalsmith-stretch-core.js';
+import { resampleLoop } from './resample';
 
 export type Character = 'tonal' | 'drums';
 
@@ -7,22 +8,47 @@ export interface StretchJob {
   /** Frames of the source that make up the loop. */
   sourceFrames: number;
   outFrames: number;
+  /** Semitones, applied without changing the length. */
+  shift?: number;
   character: Character;
   sampleRate: number;
 }
 
 const BLOCK = 512;
+const MAX_PASS = 1.95;
+
+/**
+ * Stretches and transposes a loop to exactly `outFrames` samples.
+ * Pitch comes from resampling, which is exact; stretching then makes up for the changed length.
+ * The resampling is placed where it keeps the intermediate audio short.
+ */
+export function renderLoop(m: StretchModule, job: StretchJob): Float32Array[] {
+  const { channels, sourceFrames, outFrames, shift = 0 } = job;
+  if (!shift) return stretchLoop(m, job);
+  const ratio = 2 ** (shift / 12);
+  if (shift > 0) {
+    const frames = Math.round(sourceFrames / ratio);
+    return stretchLoop(m, { ...job, channels: channels.map(c => resampleLoop(c.subarray(0, sourceFrames), frames)), sourceFrames: frames });
+  }
+  return stretchLoop(m, { ...job, outFrames: Math.round(outFrames * ratio) }).map(c => resampleLoop(c, outFrames));
+}
 
 /**
  * Renders one seamless loop of exactly `outFrames` samples.
  * The source is read as an endless loop, so the start has real audio before it,
  * and the seam is hidden with a short crossfade of material from the same musical time.
  */
-export function renderLoop(m: StretchModule, job: StretchJob): Float32Array[] {
+function stretchLoop(m: StretchModule, job: StretchJob): Float32Array[] {
   const { channels, sourceFrames, outFrames, sampleRate } = job;
   const nCh = channels.length;
   // Same tempo: leave the audio untouched.
   if (sourceFrames === outFrames) return channels.map(c => c.slice(0, outFrames));
+  // Beyond 2x the library blurs phases, which makes held notes waver. Several smaller passes stay steady.
+  const passes = Math.ceil(Math.log(outFrames / sourceFrames) / Math.log(MAX_PASS) - 1e-9);
+  if (passes > 1) {
+    const mid = Math.round(sourceFrames * (outFrames / sourceFrames) ** (1 / passes));
+    return stretchLoop(m, { ...job, channels: stretchLoop(m, { ...job, outFrames: mid }), sourceFrames: mid });
+  }
 
   if (job.character === 'drums') {
     // Shorter blocks keep hits tighter at the cost of low-pitch accuracy.
@@ -31,8 +57,7 @@ export function renderLoop(m: StretchModule, job: StretchJob): Float32Array[] {
     m._presetDefault(nCh, sampleRate);
   }
   m._reset();
-  // The library's own transpose measured up to 17 cents sharp on low notes, so it stays at 0.
-  // Pitch shifts (stage 3) will be done as extra stretch + exact resampling instead.
+  // The library's own transpose measured up to 17 cents sharp on low notes, so renderLoop resamples instead.
   m._setTransposeSemitones(0, 0);
 
   const rate = sourceFrames / outFrames;

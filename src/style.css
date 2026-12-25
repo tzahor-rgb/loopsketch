@@ -26,11 +26,18 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 30px;
 
 main { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 12px 16px; }
 .track { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px 14px; margin-bottom: 12px; }
-.track.empty :is(.vol-row, .edit) { display: none; }
+.track.empty :is(.vol-row, .edit, .pitch) { display: none; }
 [hidden] { display: none !important; }
 .track .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .info { color: var(--dim); font-size: 14px; margin: 4px 0 8px; font-variant-numeric: tabular-nums; }
 .row { display: flex; gap: 14px; align-items: center; margin-bottom: 8px; }
+.pitch { display: grid; gap: 8px; margin-bottom: 8px; }
+.pitch .row { margin: 0; }
+.lock { flex: none; padding: 0; display: grid; place-items: center; }
+.key-line { font-size: 14px; font-variant-numeric: tabular-nums; min-height: 40px; display: flow-root; align-content: center; }
+.shift { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr 1.5fr; gap: 6px; align-items: center; }
+.shift button { min-width: 0; padding: 0; }
+.shift output { text-align: center; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .row .mute { min-width: 76px; }
 .seg { display: flex; gap: 6px; }
 .seg.wide button { flex: 1; min-width: 0; padding: 0 6px; }
@@ -41,7 +48,7 @@ main { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: tou
 #import { width: 100%; min-height: 56px; font-weight: 600; }
 #picking { color: var(--accent); }
 #picking:not(:empty) { padding-top: 12px; }
-#list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 12px 0; }
+#list, .loops { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 12px 0; }
 .loop { text-align: left; padding: 10px 14px; background: var(--card); min-height: 64px; }
 .loop b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .loop span { color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; }

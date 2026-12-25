@@ -13,10 +13,14 @@ export interface EditorActions {
   trackOf(s: Sample): number[];
 }
 
-const source = (from: 'name' | 'audio', level: Level, manual: boolean) =>
+export const origin = (from: 'name' | 'audio', level: Level, manual: boolean) =>
   manual ? { text: 'Set by you', cls: '' }
     : from === 'name' ? { text: level === 'high' ? 'From file name' : 'From file name, check it', cls: level === 'high' ? '' : 'warn' }
       : { text: `Estimated, ${level} confidence`, cls: level === 'high' ? '' : 'warn' };
+
+export const keyGrid = (none: string) => `
+  <div class="roots">${ROOTS.map((r, i) => `<button data-root="${i}">${r}</button>`).join('')}</div>
+  <div class="seg wide"><button data-mode="major">Major</button><button data-mode="minor">Minor</button><button class="nokey">${none}</button></div>`;
 
 /** Full-screen panel for one loop's BPM, bars, key and type. Every edit applies at once. */
 export class Editor {
@@ -38,8 +42,7 @@ export class Editor {
           <div class="line"><button data-bars="-1" aria-label="One bar less">−</button><output class="num bars"></output><button data-bars="1" aria-label="One bar more">+</button></div>
           <p class="note region"></p></div>
         <div class="field"><div class="label"><span>Key</span><em class="key-src"></em></div>
-          <div class="roots">${ROOTS.map((r, i) => `<button data-root="${i}">${r}</button>`).join('')}</div>
-          <div class="seg wide"><button data-mode="major">Major</button><button data-mode="minor">Minor</button><button class="nokey">Unknown</button></div>
+          ${keyGrid('Unknown')}
           <p class="note key-note"></p></div>
         <button class="auto">Back to automatic values</button>
         <div class="field"><div class="label"><span>Use on</span></div>
@@ -91,7 +94,7 @@ export class Editor {
     const input = $<HTMLInputElement>('input.bpm', this.root);
     if (document.activeElement !== input) input.value = fmt(fit.bpm);
     const derived = !manual.bpm && !!manual.bars && auto.bpmFrom === 'audio';
-    put('.bpm-src', derived ? { text: 'From your bar count', cls: '' } : source(auto.bpmFrom, auto.bpmLevel, !!manual.bpm));
+    put('.bpm-src', derived ? { text: 'From your bar count', cls: '' } : origin(auto.bpmFrom, auto.bpmLevel, !!manual.bpm));
     put('.bars-src', { text: manual.bars ? 'Set by you' : 'From BPM and length', cls: '' });
     $('output.bars', this.root).textContent = String(fit.bars);
     $<HTMLButtonElement>('.half', this.root).disabled = fit.bars % 2 !== 0 || fit.bpm / 2 < LOOP_BPM.min;
@@ -107,9 +110,9 @@ export class Editor {
     each('[data-mode]', b => key?.mode === b.dataset.mode);
     $('.nokey', this.root).classList.toggle('on', !key);
     const manualKey = manual.key !== undefined;
-    put('.key-src', manualKey ? source('audio', 'high', true)
+    put('.key-src', manualKey ? origin('audio', 'high', true)
       : !auto.key ? { text: type === 'drums' ? 'Not needed for drums' : 'Not found', cls: type === 'drums' ? '' : 'warn' }
-        : source(auto.keyFrom, auto.keyLevel, false));
+        : origin(auto.keyFrom, auto.keyLevel, false));
     $('.key-note', this.root).textContent = !key ? '' : `${keyName(key)}, same notes as ${keyName(relative(key))}`;
 
     $<HTMLButtonElement>('.auto', this.root).disabled = Object.keys(manual).length === 0;

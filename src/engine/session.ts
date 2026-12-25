@@ -9,11 +9,12 @@ export interface Voice {
   source: Float32Array[];
   fit: Fit;
   type: LoopType;
+  shift: number;
   volume: number;
   muted: boolean;
 }
 
-const keyOf = (v: Voice, bpm: number) => [v.sample, v.fit.bars, v.fit.frames, v.type, bpm].join('|');
+const keyOf = (v: Voice, bpm: number) => [v.sample, v.fit.bars, v.fit.frames, v.type, v.shift, bpm].join('|');
 
 export class SessionPlayer {
   bpm = 120;
@@ -130,7 +131,7 @@ export class SessionPlayer {
         this.onChange();
         const channels = await stretcher.run({
           channels: takeRegion(v.source, v.fit.frames, SAMPLE_RATE), sourceFrames: v.fit.frames,
-          outFrames: loopFrames(v.fit.bars, bpm, SAMPLE_RATE), character: v.type, sampleRate: SAMPLE_RATE,
+          outFrames: loopFrames(v.fit.bars, bpm, SAMPLE_RATE), character: v.type, shift: v.shift, sampleRate: SAMPLE_RATE,
         });
         this.ready[i] = { key, loop: { channels, bars: v.fit.bars } };
       }

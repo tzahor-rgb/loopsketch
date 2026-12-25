@@ -3,23 +3,28 @@ import { analyzer, decode, SAMPLE_RATE } from './engine/audio';
 import { SessionPlayer } from './engine/session';
 import { bpmOf, clampBpm, MAX_BPM, MIN_BPM, TapTempo } from './lib/bars';
 import { demoChords, demoDrums } from './lib/demo';
-import { keyName } from './lib/keys';
+import { keyName, sameKey, type Key } from './lib/keys';
+import { clampShift, freshPitch, MAX_SHIFT, pitchState, toggleLock, type Pitch } from './lib/keysync';
 import { fitLoop } from './lib/loop';
 import { protect, store, type Sample } from './store';
 import { $, escape, fmt } from './ui/dom';
 import { Editor } from './ui/editor';
+import { KeySheet } from './ui/keysheet';
 
 declare const __APP_VERSION__: string;
 
 const TRACKS = 2;
 const MAX_SECONDS = 90;
 
-interface Track { sample: Sample; source: Float32Array[]; volume: number; muted: boolean }
+interface Track { sample: Sample; source: Float32Array[]; volume: number; muted: boolean; pitch: Pitch }
 
 const player = new SessionPlayer(TRACKS);
 const tap = new TapTempo();
 const tracks: (Track | null)[] = Array(TRACKS).fill(null);
 let library: Sample[] = [];
+let projectKey: Key | null = null;
+/** Loop the project key was taken from; its key edits carry over. */
+let keyFrom: string | null = null;
 let isProtected = false;
 let view: 'tracks' | 'library' = 'tracks';
 /** Track waiting for a loop to be picked in the library. */
@@ -37,7 +42,7 @@ $('#app').innerHTML = `
       <button id="tap">Tap</button>
     </div>
     <input id="slider" type="range" min="${MIN_BPM}" max="${MAX_BPM}" step="1" aria-label="Project tempo">
-    <div class="seg wide tabs"><button data-view="tracks">Tracks</button><button data-view="library">Loops</button></div>
+    <div class="seg wide tabs"><button id="key"></button><button data-view="tracks">Tracks</button><button data-view="library">Loops</button></div>
   </header>
   <main>
     <p id="message" role="status"></p>
@@ -45,6 +50,11 @@ $('#app').innerHTML = `
       <section class="track" data-t="${i}">
         <strong class="name"></strong>
         <p class="info"></p>
+        <div class="pitch">
+          <div class="row"><button class="lock"></button><p class="key-line"></p></div>
+          <div class="shift"><button data-s="-12">−12</button><button data-s="-1" aria-label="Down one semitone">−</button><output></output><button data-s="1" aria-label="Up one semitone">+</button><button data-s="12">+12</button><button class="reset">Reset</button></div>
+          <button class="last"></button>
+        </div>
         <div class="row vol-row"><button class="mute">Mute</button><input class="vol" type="range" min="0" max="1" step="0.01" aria-label="Volume"></div>
         <div class="seg wide"><button class="edit">Edit loop</button><button class="pick"></button></div>
       </section>`).join('')}
@@ -55,7 +65,7 @@ $('#app').innerHTML = `
       <div id="list"></div>
       <p id="storage"></p>
     </div>
-    <footer>Stage 2 test · v${__APP_VERSION__}</footer>
+    <footer>Stage 3 test · v${__APP_VERSION__}</footer>
     <input id="files" type="file" multiple accept="audio/*,.wav,.wave,.aif,.aiff,.aifc,.mp3" hidden>
   </main>
   <nav>
@@ -75,6 +85,8 @@ const say = (text: string) => { el.message.textContent = text; };
 const fitOf = (s: Sample) => fitLoop(s.auto, s.manual, s.frames, SAMPLE_RATE);
 const typeOf = (s: Sample) => s.manual.type ?? s.auto.type;
 const keyOf = (s: Sample) => (s.manual.key !== undefined ? s.manual.key : s.auto.key);
+const loopKey = (s: Sample) => ({ key: keyOf(s), level: s.manual.key !== undefined ? 'high' as const : s.auto.keyLevel, type: typeOf(s) });
+const pitchOf = (t: Track) => pitchState(t.pitch, loopKey(t.sample), projectKey);
 const bpmDoubt = (s: Sample) => !s.manual.bpm && !s.manual.bars && s.auto.bpmLevel !== 'high';
 const keyDoubt = (s: Sample) => typeOf(s) === 'tonal' && s.manual.key === undefined && s.auto.keyLevel !== 'high';
 
@@ -85,7 +97,34 @@ function summary(s: Sample) {
   return `${fmt(f.bpm)} BPM${bpmDoubt(s) ? '?' : ''} · ${f.bars} ${f.bars === 1 ? 'bar' : 'bars'} · ${keyText}`;
 }
 
+const LOCK = (closed: boolean) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="${closed ? 'M8 11V8a4 4 0 0 1 8 0v3' : 'M8 11V7a4 4 0 0 1 7.6-1.7'}"/></svg>`;
+const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+
+function drawPitch(card: HTMLElement, t: Track) {
+  const p = pitchOf(t), key = keyOf(t.sample);
+  const lock = $('.lock', card);
+  lock.innerHTML = LOCK(p.locked);
+  lock.classList.toggle('on', p.locked);
+  lock.setAttribute('aria-label', p.locked ? 'Unlock from project key' : 'Lock to project key');
+  const line = $('.key-line', card);
+  const flag = p.locked && (p.reason === 'unknown-key' || p.reason === 'unsure-key');
+  line.classList.toggle('warn', flag);
+  const moved = key ? (p.shift ? `${keyName(key)} → ${keyName(p.result)}` : keyName(key)) : typeOf(t.sample) === 'drums' ? 'No key' : 'Key unknown';
+  line.innerHTML = p.reason === 'unknown-key' ? 'Key unknown, not transposed. Set it in Edit loop.'
+    : p.reason === 'unsure-key' ? `${escape(keyName(key))}? Not sure, so not transposed. Confirm it in Edit loop.`
+      : p.reason === 'no-project-key' ? `${escape(moved)}<br>Choose a project key to transpose`
+        : `${escape(moved)}<br>${p.shift ? `${signed(p.shift)} ${Math.abs(p.shift) === 1 ? 'semitone' : 'semitones'}` : 'Original pitch'}${p.locked ? ', follows project' : ', manual'}`;
+  $('.shift', card).hidden = p.locked;
+  $('.shift output', card).textContent = signed(p.shift);
+  card.querySelectorAll<HTMLButtonElement>('[data-s]').forEach(b => { b.disabled = Math.abs(p.shift + Number(b.dataset.s)) > MAX_SHIFT; });
+  ($('.reset', card) as HTMLButtonElement).disabled = p.shift === 0;
+  const last = $('.last', card);
+  last.hidden = p.locked || t.pitch.last === null || t.pitch.last === p.shift;
+  last.textContent = `Use last manual shift (${signed(t.pitch.last ?? 0)})`;
+}
+
 function draw() {
+  $('#key').textContent = projectKey ? keyName(projectKey) : 'Set key';
   if (document.activeElement !== el.bpm) el.bpm.value = fmt(player.bpm);
   el.slider.value = String(player.bpm);
   el.click.classList.toggle('on', player.click);
@@ -103,6 +142,7 @@ function draw() {
     const change = Math.round((player.bpm / bpmOf(f.frames, f.bars, SAMPLE_RATE) - 1) * 100);
     info.textContent = player.rendering[i] ? 'Rendering…'
       : `${summary(t.sample)} · ${change === 0 ? 'original speed' : change > 0 ? `${change}% faster` : `${-change}% slower`}`;
+    drawPitch(card, t);
     $('.mute', card).classList.toggle('on', t.muted);
     $<HTMLInputElement>('.vol', card).value = String(t.volume);
   });
@@ -142,7 +182,10 @@ function saveSession() {
 }
 function writeSession() {
   clearTimeout(saveTimer);
-  store.saveSession({ bpm: player.bpm, tracks: tracks.map(t => t && { sample: t.sample.id, volume: t.volume, muted: t.muted }) })
+  store.saveSession({
+    bpm: player.bpm, key: projectKey, keyFrom,
+    tracks: tracks.map(t => t && { sample: t.sample.id, volume: t.volume, muted: t.muted, pitch: t.pitch }),
+  })
     .catch(failed('Could not save'));
 }
 
@@ -153,7 +196,24 @@ function setBpm(value: number) {
 
 function pushVoice(i: number, delay = 0) {
   const t = tracks[i];
-  player.setVoice(i, t && { sample: t.sample.id, source: t.source, fit: fitOf(t.sample), type: typeOf(t.sample), volume: t.volume, muted: t.muted }, delay);
+  player.setVoice(i, t && { sample: t.sample.id, source: t.source, fit: fitOf(t.sample), type: typeOf(t.sample), shift: pitchOf(t).shift, volume: t.volume, muted: t.muted }, delay);
+}
+
+function setPitch(i: number, change: (t: Track) => Pitch) {
+  const t = tracks[i];
+  if (!t) return;
+  t.pitch = change(t);
+  pushVoice(i, 200);
+  saveSession();
+  draw();
+}
+
+function setProjectKey(key: Key | null, from: string | null) {
+  projectKey = key;
+  keyFrom = from;
+  tracks.forEach((_, i) => pushVoice(i, 200));
+  saveSession();
+  draw();
 }
 
 async function load(s: Sample): Promise<Float32Array[]> {
@@ -164,12 +224,12 @@ async function load(s: Sample): Promise<Float32Array[]> {
 }
 
 const assigning = Array(TRACKS).fill(0);
-async function assign(s: Sample, i: number, volume = tracks[i]?.volume ?? 0.9, muted = false) {
+async function assign(s: Sample, i: number, volume = tracks[i]?.volume ?? 0.9, muted = false, pitch = freshPitch()) {
   const turn = ++assigning[i];
   try {
     const source = tracks.find(t => t?.sample.id === s.id)?.source ?? await load(s);
     if (turn !== assigning[i] || !library.includes(s)) return;
-    tracks[i] = { sample: s, source, volume, muted };
+    tracks[i] = { sample: s, source, volume, muted, pitch };
     pushVoice(i);
     saveSession();
   } catch (err) {
@@ -183,6 +243,7 @@ async function assign(s: Sample, i: number, volume = tracks[i]?.volume ?? 0.9, m
 const editor = new Editor(TRACKS, {
   changed(s) {
     store.save(s).catch(failed('Could not save'));
+    if (s.id === keyFrom && keyOf(s)) setProjectKey(keyOf(s), s.id);
     tracks.forEach((t, i) => { if (t?.sample.id === s.id) pushVoice(i, 250); });
     draw();
     drawLibrary();
@@ -190,6 +251,7 @@ const editor = new Editor(TRACKS, {
   assign: (s, i) => void assign(s, i),
   remove(s) {
     library = library.filter(x => x !== s);
+    if (keyFrom === s.id) keyFrom = null;
     tracks.forEach((t, i) => { if (t?.sample.id === s.id) { tracks[i] = null; pushVoice(i); } });
     store.remove(s.id).catch(failed('Could not delete'));
     writeSession();
@@ -198,6 +260,22 @@ const editor = new Editor(TRACKS, {
   },
   matchProject: setBpm,
   trackOf: s => tracks.flatMap((t, i) => (t?.sample.id === s.id ? [i] : [])),
+});
+
+const keySheet = new KeySheet({
+  project: () => ({ key: projectKey, from: library.find(s => s.id === keyFrom)?.name ?? null }),
+  // Loops in use come first.
+  loops: () => library.filter(s => typeOf(s) === 'tonal')
+    .sort((a, b) => Number(tracks.some(t => t?.sample === b)) - Number(tracks.some(t => t?.sample === a))),
+  keyOf, summary,
+  set: key => setProjectKey(key, null),
+  useLoop(s, key) {
+    // Confirming or correcting the key also settles it for the loop itself.
+    if (keyDoubt(s) || !sameKey(key, keyOf(s))) s.manual.key = key;
+    store.save(s).catch(failed('Could not save'));
+    setProjectKey(key, s.id);
+    drawLibrary();
+  },
 });
 
 async function importFiles(files: File[]) {
@@ -245,6 +323,7 @@ el.bpm.onblur = () => { const v = parseFloat(el.bpm.value.replace(',', '.')); se
 
 const go = (to: typeof view, pick: number | null = null) => { view = to; picking = pick; $('main').scrollTop = 0; draw(); drawLibrary(); };
 document.querySelectorAll<HTMLElement>('[data-view]').forEach(b => { b.onclick = () => { say(''); go(b.dataset.view as typeof view); }; });
+$('#key').onclick = () => keySheet.show();
 $('#import').onclick = () => el.files.click();
 el.files.onchange = () => { const list = [...(el.files.files ?? [])]; el.files.value = ''; if (list.length) void importFiles(list); };
 el.list.onclick = e => {
@@ -258,6 +337,12 @@ el.list.onclick = e => {
 cards.forEach((card, i) => {
   $('.edit', card).onclick = () => editor.show(tracks[i]!.sample);
   $('.pick', card).onclick = () => { say(''); go('library', i); };
+  $('.lock', card).onclick = () => setPitch(i, t => toggleLock(t.pitch, pitchOf(t)));
+  card.querySelectorAll<HTMLElement>('[data-s]').forEach(b => {
+    b.onclick = () => setPitch(i, t => ({ ...t.pitch, manual: clampShift(t.pitch.manual + Number(b.dataset.s)) }));
+  });
+  $('.reset', card).onclick = () => setPitch(i, t => ({ ...t.pitch, manual: 0 }));
+  $('.last', card).onclick = () => setPitch(i, t => ({ ...t.pitch, manual: t.pitch.last ?? 0 }));
   const gain = () => { const t = tracks[i]!; player.setGain(i, t.volume, t.muted); saveSession(); };
   $('.mute', card).onclick = () => { tracks[i]!.muted = !tracks[i]!.muted; gain(); draw(); };
   $('.vol', card).oninput = e => { tracks[i]!.volume = Number((e.target as HTMLInputElement).value); gain(); };
@@ -286,9 +371,11 @@ async function start() {
     writeSession();
   } else {
     player.setBpm(session.bpm);
+    projectKey = session.key ?? null;
+    keyFrom = session.keyFrom ?? null;
     await Promise.all(session.tracks.slice(0, TRACKS).map((t, i) => {
       const s = t && library.find(x => x.id === t.sample);
-      return s ? assign(s, i, t.volume, t.muted) : undefined;
+      return s ? assign(s, i, t.volume, t.muted, t.pitch) : undefined;
     }));
   }
 }

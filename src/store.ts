@@ -1,4 +1,6 @@
 /** Everything kept on the device: original files, their settings and the current session. */
+import type { Key } from './lib/keys';
+import type { Pitch } from './lib/keysync';
 import type { Auto, Manual } from './lib/loop';
 
 export interface Sample {
@@ -14,7 +16,10 @@ export interface Sample {
 }
 export interface Session {
   bpm: number;
-  tracks: ({ sample: string; volume: number; muted: boolean } | null)[];
+  key?: Key | null;
+  /** Loop that the project key was taken from. */
+  keyFrom?: string | null;
+  tracks: ({ sample: string; volume: number; muted: boolean; pitch?: Pitch } | null)[];
 }
 
 let opening: Promise<IDBDatabase> | null = null;
