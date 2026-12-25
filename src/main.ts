@@ -1,70 +1,62 @@
 import './style.css';
-import { AudioOut, decode, SAMPLE_RATE, Stretcher, type PlayerState } from './engine/audio';
-import type { Loop } from './engine/core';
-import type { Character } from './engine/stretch';
-import { bpmOf, clampBpm, guessLoop, loopFrames, MAX_BPM, MIN_BPM, TapTempo } from './lib/bars';
+import { analyzer, decode, SAMPLE_RATE } from './engine/audio';
+import { SessionPlayer } from './engine/session';
+import { bpmOf, clampBpm, MAX_BPM, MIN_BPM, TapTempo } from './lib/bars';
 import { demoChords, demoDrums } from './lib/demo';
+import { keyName } from './lib/keys';
+import { fitLoop } from './lib/loop';
+import { protect, store, type Sample } from './store';
+import { $, escape, fmt } from './ui/dom';
+import { Editor } from './ui/editor';
 
 declare const __APP_VERSION__: string;
 
 const TRACKS = 2;
 const MAX_SECONDS = 90;
-const MAX_LOOP_BARS = 32;
 
-interface Track {
-  id: number;
-  name: string;
-  source: Float32Array[];
-  frames: number;
-  bars: number;
-  sure: boolean;
-  character: Character;
-  volume: number;
-  muted: boolean;
-}
+interface Track { sample: Sample; source: Float32Array[]; volume: number; muted: boolean }
 
-const tracks: (Track | null)[] = Array(TRACKS).fill(null);
-const busy: string[] = Array(TRACKS).fill('');
-let bpm = 120;
-let click = false;
-let player: PlayerState = { playing: false, bar: 0, beat: 0, swapping: false };
-let nextId = 0;
-
-const out = new AudioOut(TRACKS);
-const stretcher = new Stretcher();
+const player = new SessionPlayer(TRACKS);
 const tap = new TapTempo();
+const tracks: (Track | null)[] = Array(TRACKS).fill(null);
+let library: Sample[] = [];
+let isProtected = false;
+let view: 'tracks' | 'library' = 'tracks';
+/** Track waiting for a loop to be picked in the library. */
+let picking: number | null = null;
+let importing = '';
 
-/* ---------- UI skeleton ---------- */
+/* ---------- Layout ---------- */
 
-const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 $('#app').innerHTML = `
   <header>
     <div class="tempo">
       <button id="down" aria-label="Slower">−</button>
-      <label><input id="bpm" inputmode="decimal" autocomplete="off" aria-label="BPM"><span>BPM</span></label>
+      <label><input id="bpm" inputmode="decimal" autocomplete="off" aria-label="Project BPM"><span>BPM</span></label>
       <button id="up" aria-label="Faster">+</button>
       <button id="tap">Tap</button>
     </div>
-    <input id="slider" type="range" min="${MIN_BPM}" max="${MAX_BPM}" step="1" aria-label="Tempo">
+    <input id="slider" type="range" min="${MIN_BPM}" max="${MAX_BPM}" step="1" aria-label="Project tempo">
+    <div class="seg wide tabs"><button data-view="tracks">Tracks</button><button data-view="library">Loops</button></div>
   </header>
-  <main>${Array.from({ length: TRACKS }, (_, i) => `
-    <section class="track" data-t="${i}">
-      <div class="head"><strong class="name"></strong><button class="pick">Choose file</button></div>
-      <p class="info"></p>
-      <div class="controls">
-        <div class="row"><span>Bars</span>
-          <div class="bars"><button class="half" aria-label="Half the bars">÷2</button><button class="less" aria-label="One bar less">−</button><output class="count"></output><button class="more" aria-label="One bar more">+</button><button class="double" aria-label="Double the bars">×2</button></div>
-        </div>
-        <div class="row"><span>Stretch for</span>
-          <div class="seg"><button data-c="tonal">Tonal</button><button data-c="drums">Drums</button></div>
-        </div>
-        <div class="row"><button class="mute">Mute</button><input class="vol" type="range" min="0" max="1" step="0.01" aria-label="Volume"></div>
-        <button class="match"></button>
-      </div>
-      <input class="file" type="file" hidden>
-    </section>`).join('')}
+  <main>
     <p id="message" role="status"></p>
-    <footer>Stage 1 test · v${__APP_VERSION__} · files are not saved yet</footer>
+    <div id="tracks">${Array.from({ length: TRACKS }, (_, i) => `
+      <section class="track" data-t="${i}">
+        <strong class="name"></strong>
+        <p class="info"></p>
+        <div class="row vol-row"><button class="mute">Mute</button><input class="vol" type="range" min="0" max="1" step="0.01" aria-label="Volume"></div>
+        <div class="seg wide"><button class="edit">Edit loop</button><button class="pick"></button></div>
+      </section>`).join('')}
+    </div>
+    <div id="library">
+      <button id="import">Import loops</button>
+      <p id="picking"></p>
+      <div id="list"></div>
+      <p id="storage"></p>
+    </div>
+    <footer>Stage 2 test · v${__APP_VERSION__}</footer>
+    <input id="files" type="file" multiple accept="audio/*,.wav,.wave,.aif,.aiff,.aifc,.mp3" hidden>
   </main>
   <nav>
     <button id="click">Click</button>
@@ -73,254 +65,237 @@ $('#app').innerHTML = `
   </nav>`;
 
 const el = {
-  bpm: $<HTMLInputElement>('#bpm'), slider: $<HTMLInputElement>('#slider'),
-  play: $('#play'), click: $('#click'), message: $('#message'),
+  bpm: $<HTMLInputElement>('#bpm'), slider: $<HTMLInputElement>('#slider'), files: $<HTMLInputElement>('#files'),
+  play: $('#play'), click: $('#click'), message: $('#message'), list: $('#list'),
   bar: $('#pos b'), beats: [...document.querySelectorAll<HTMLElement>('.beats i')],
 };
 const cards = [...document.querySelectorAll<HTMLElement>('.track')];
+const say = (text: string) => { el.message.textContent = text; };
 
-const say = (text = '') => { el.message.textContent = text; };
-const fmt = (n: number) => String(Math.round(n * 100) / 100);
+const fitOf = (s: Sample) => fitLoop(s.auto, s.manual, s.frames, SAMPLE_RATE);
+const typeOf = (s: Sample) => s.manual.type ?? s.auto.type;
+const keyOf = (s: Sample) => (s.manual.key !== undefined ? s.manual.key : s.auto.key);
+const bpmDoubt = (s: Sample) => !s.manual.bpm && !s.manual.bars && s.auto.bpmLevel !== 'high';
+const keyDoubt = (s: Sample) => typeOf(s) === 'tonal' && s.manual.key === undefined && s.auto.keyLevel !== 'high';
+
+/** "128 BPM? · 4 bars · A minor?" - question marks show what is worth checking. */
+function summary(s: Sample) {
+  const f = fitOf(s), key = keyOf(s);
+  const keyText = key ? keyName(key) + (keyDoubt(s) ? '?' : '') : typeOf(s) === 'drums' ? 'Drums' : 'Key unknown';
+  return `${fmt(f.bpm)} BPM${bpmDoubt(s) ? '?' : ''} · ${f.bars} ${f.bars === 1 ? 'bar' : 'bars'} · ${keyText}`;
+}
 
 function draw() {
-  if (document.activeElement !== el.bpm) el.bpm.value = fmt(bpm);
-  el.slider.value = String(bpm);
-  el.click.classList.toggle('on', click);
+  if (document.activeElement !== el.bpm) el.bpm.value = fmt(player.bpm);
+  el.slider.value = String(player.bpm);
+  el.click.classList.toggle('on', player.click);
+  document.querySelectorAll<HTMLElement>('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
+  $('#tracks').hidden = view !== 'tracks';
+  $('#library').hidden = view !== 'library';
   cards.forEach((card, i) => {
     const t = tracks[i];
     card.classList.toggle('empty', !t);
-    $('.name', card).textContent = t?.name ?? `Track ${i + 1}`;
-    $('.pick', card).textContent = t ? 'Replace' : 'Choose file';
+    $('.name', card).textContent = t?.sample.name ?? `Track ${i + 1}`;
+    $('.pick', card).textContent = t ? 'Replace' : 'Choose loop';
     const info = $('.info', card);
-    info.classList.toggle('warn', !!t && !t.sure && !busy[i]);
-    if (!t) { info.textContent = busy[i] || 'WAV, AIFF or MP3'; return; }
-    const source = bpmOf(t.frames, t.bars, SAMPLE_RATE);
-    const change = Math.round((bpm / source - 1) * 100);
-    info.textContent = busy[i] || (t.sure ? '' : 'Check the bar count. ')
-      + `Original ${fmt(source)} BPM, now ${change === 0 ? 'unchanged' : change > 0 ? `${change}% faster` : `${-change}% slower`}`;
-    $('.count', card).textContent = String(t.bars);
-    ($('.half', card) as HTMLButtonElement).disabled = t.bars % 2 !== 0;
-    ($('.double', card) as HTMLButtonElement).disabled = t.bars * 2 > MAX_LOOP_BARS;
-    ($('.less', card) as HTMLButtonElement).disabled = t.bars <= 1;
-    ($('.more', card) as HTMLButtonElement).disabled = t.bars >= MAX_LOOP_BARS;
-    card.querySelectorAll<HTMLElement>('.seg button').forEach(b => b.classList.toggle('on', b.dataset.c === t.character));
+    if (!t) { info.textContent = 'Empty'; return; }
+    const f = fitOf(t.sample);
+    const change = Math.round((player.bpm / bpmOf(f.frames, f.bars, SAMPLE_RATE) - 1) * 100);
+    info.textContent = player.rendering[i] ? 'Rendering…'
+      : `${summary(t.sample)} · ${change === 0 ? 'original speed' : change > 0 ? `${change}% faster` : `${-change}% slower`}`;
     $('.mute', card).classList.toggle('on', t.muted);
     $<HTMLInputElement>('.vol', card).value = String(t.volume);
-    const match = $<HTMLButtonElement>('.match', card);
-    match.textContent = `Set project to ${fmt(source)} BPM (hear original)`;
-    match.disabled = source < MIN_BPM || source > MAX_BPM;
   });
+}
+
+function drawLibrary() {
+  $('#import').textContent = importing || 'Import loops';
+  ($('#import') as HTMLButtonElement).disabled = !!importing;
+  $('#picking').textContent = picking === null ? '' : `Choose a loop for track ${picking + 1}`;
+  el.list.innerHTML = library.map(s => {
+    const on = tracks.flatMap((t, i) => (t?.sample.id === s.id ? [`Track ${i + 1}`] : []));
+    return `<button class="loop" data-id="${s.id}"><b>${escape(s.name)}</b>
+      <span class="${bpmDoubt(s) || keyDoubt(s) ? 'warn' : ''}">${escape(summary(s))}</span>${on.length ? `<small>${on.join(', ')}</small>` : ''}</button>`;
+  }).join('') || '<p class="blank">No loops yet. Import WAV, AIFF or MP3 files from the Files app.</p>';
+  const mb = library.reduce((n, s) => n + s.bytes, 0) / 1e6;
+  $('#storage').textContent = `${library.length} ${library.length === 1 ? 'loop' : 'loops'}, ${mb.toFixed(1)} MB on this device. `
+    + (isProtected ? 'Storage is protected from automatic clearing.' : 'The browser may clear this storage if space runs low, so keep your original files.');
 }
 
 function drawPlayer() {
-  el.play.textContent = player.playing ? 'Stop' : 'Play';
-  el.play.classList.toggle('on', player.playing);
-  el.bar.textContent = String(player.bar + 1);
-  el.beats.forEach((b, i) => b.classList.toggle('on', player.playing && i === player.beat));
+  const { playing, bar, beat } = player.state;
+  el.play.textContent = player.interrupted ? 'Continue' : playing ? 'Stop' : 'Play';
+  el.play.classList.toggle('on', playing);
+  el.bar.textContent = String(bar + 1);
+  el.beats.forEach((b, i) => b.classList.toggle('on', playing && i === beat));
 }
 
-/* ---------- Rendering ---------- */
+/* ---------- State changes ---------- */
 
-const keyOf = (t: Track, atBpm: number) => [t.id, t.bars, t.character, atBpm].join('|');
-/** What the player holds, or what is ready to be handed to it. */
-const sent: string[] = Array(TRACKS).fill('');
-const ready: ({ key: string; loop: Loop } | null)[] = Array(TRACKS).fill(null);
-let sentBpm = 0;
-let working = false;
-let timer = 0;
+const failed = (what: string) => (err: unknown) =>
+  say((err as DOMException)?.name === 'QuotaExceededError' ? 'This device is out of storage space for the app.' : `${what}: ${err instanceof Error ? err.message : err}`);
 
-/** Slider drags settle for a moment before the heavy work starts. */
-function renderSoon(delay = 0) {
-  clearTimeout(timer);
-  timer = window.setTimeout(renderAll, delay);
+let saveTimer = 0;
+function saveSession() {
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(writeSession, 300);
 }
-
-/** Renders everything that is out of date, then swaps all tracks at the same bar line. */
-async function renderAll() {
-  if (working) return;
-  working = true;
-  try {
-    for (let again = true; again;) {
-      again = false;
-      const goal = bpm;
-      for (let i = 0; i < TRACKS; i++) {
-        const t = tracks[i];
-        if (!t) continue;
-        const key = keyOf(t, goal);
-        if (sent[i] === key || ready[i]?.key === key) continue;
-        ready[i] = null;
-        busy[i] = 'Rendering…';
-        draw();
-        const channels = await stretcher.render({
-          channels: t.source, sourceFrames: t.frames, outFrames: loopFrames(t.bars, goal, SAMPLE_RATE),
-          character: t.character, sampleRate: SAMPLE_RATE,
-        });
-        busy[i] = '';
-        ready[i] = { key, loop: { channels, bars: t.bars } };
-        if (bpm !== goal || (tracks[i] && keyOf(tracks[i]!, goal) !== key)) { again = true; break; }
-      }
-      // A track that was handled early in the pass may have been edited since.
-      if (!again) again = bpm !== goal || tracks.some((t, i) => t && sent[i] !== keyOf(t, goal) && ready[i]?.key !== keyOf(t, goal));
-    }
-    handOver();
-  } catch (err) {
-    busy.fill('');
-    say(`Could not render the loop: ${err instanceof Error ? err.message : err}`);
-  } finally {
-    working = false;
-    draw();
-  }
+function writeSession() {
+  clearTimeout(saveTimer);
+  store.saveSession({ bpm: player.bpm, tracks: tracks.map(t => t && { sample: t.sample.id, volume: t.volume, muted: t.muted }) })
+    .catch(failed('Could not save'));
 }
-
-/** Gives finished loops to the player. Buffers are moved, not copied. */
-function handOver() {
-  if (!out.alive) return;
-  const loops = tracks.map((t, i) => {
-    const r = ready[i];
-    if (!t || !r || r.key !== keyOf(t, bpm)) return undefined;
-    sent[i] = r.key;
-    ready[i] = null;
-    return r.loop;
-  });
-  if (loops.every(l => !l) && sentBpm === bpm) return;
-  sentBpm = bpm;
-  out.send({ type: 'update', update: { bpm, loops } });
-}
-
-const sendGain = (i: number) => {
-  const t = tracks[i];
-  if (t) out.send({ type: 'gain', track: i, gain: t.muted ? 0 : t.volume ** 2 });
-};
-
-/* ---------- Actions ---------- */
 
 function setBpm(value: number) {
-  if (!Number.isFinite(value)) return draw();
-  bpm = clampBpm(value);
+  if (Number.isFinite(value)) { player.setBpm(clampBpm(value)); saveSession(); }
   draw();
-  renderSoon(250);
 }
 
-function setTrack(i: number, name: string, source: Float32Array[], character: Character) {
-  const guess = guessLoop(name, source[0].length, SAMPLE_RATE);
-  tracks[i] = { id: nextId++, name, source, ...guess, character, volume: tracks[i]?.volume ?? 0.9, muted: false };
-  sendGain(i);
-  draw();
-  renderSoon();
+function pushVoice(i: number, delay = 0) {
+  const t = tracks[i];
+  player.setVoice(i, t && { sample: t.sample.id, source: t.source, fit: fitOf(t.sample), type: typeOf(t.sample), volume: t.volume, muted: t.muted }, delay);
 }
 
-async function importFile(i: number, file: File) {
-  say();
-  busy[i] = 'Reading file…';
-  draw();
+async function load(s: Sample): Promise<Float32Array[]> {
+  if (s.demo) return s.demo === 'drums' ? demoDrums(SAMPLE_RATE) : demoChords(SAMPLE_RATE);
+  const file = await store.file(s.id);
+  if (!file) throw new Error('the audio file is missing from storage');
+  return decode(file);
+}
+
+const assigning = Array(TRACKS).fill(0);
+async function assign(s: Sample, i: number, volume = tracks[i]?.volume ?? 0.9, muted = false) {
+  const turn = ++assigning[i];
   try {
-    let source: Float32Array[];
-    try {
-      source = await decode(await file.arrayBuffer());
-    } catch {
-      return say(`Safari could not decode "${file.name}". Try a WAV version of it.`);
-    }
-    const seconds = source[0].length / SAMPLE_RATE;
-    if (seconds > MAX_SECONDS) return say(`"${file.name}" is ${Math.round(seconds)} seconds long. Loops can be up to ${MAX_SECONDS} seconds.`);
-    if (seconds < 0.3) return say(`"${file.name}" is too short to be a loop.`);
-    setTrack(i, file.name, source, /drum|beat|perc|kick|hat|snare|clap|break|top/i.test(file.name) ? 'drums' : 'tonal');
-  } finally {
-    if (busy[i] === 'Reading file…') busy[i] = '';
-    draw();
-  }
-}
-
-let starting = false;
-async function togglePlay() {
-  if (player.playing) {
-    if (out.contextState !== 'running') {
-      // Interrupted while playing: continue from the same place.
-      const fresh = await out.ensure();
-      if (fresh) await start(true);
-      return;
-    }
-    return out.send({ type: 'stop' });
-  }
-  await start(false);
-}
-
-async function start(fresh: boolean) {
-  if (starting) return;
-  starting = true;
-  try {
-    fresh = (await out.ensure()) || fresh;
-    if (fresh) {
-      sent.fill('');
-      sentBpm = 0;
-      tracks.forEach((_, i) => sendGain(i));
-      out.send({ type: 'click', on: click });
-    }
-    say();
-    clearTimeout(timer);
-    await renderAll();
-    while (working) await new Promise(r => setTimeout(r, 30));
-    handOver();
-    out.send({ type: 'play' });
+    const source = tracks.find(t => t?.sample.id === s.id)?.source ?? await load(s);
+    if (turn !== assigning[i] || !library.includes(s)) return;
+    tracks[i] = { sample: s, source, volume, muted };
+    pushVoice(i);
+    saveSession();
   } catch (err) {
-    say(`Audio could not start: ${err instanceof Error ? err.message : err}`);
-  } finally {
-    starting = false;
+    failed(`Could not open "${s.name}"`)(err);
   }
+  draw();
+  drawLibrary();
+  if (editor.openId === s.id) editor.draw();
+}
+
+const editor = new Editor(TRACKS, {
+  changed(s) {
+    store.save(s).catch(failed('Could not save'));
+    tracks.forEach((t, i) => { if (t?.sample.id === s.id) pushVoice(i, 250); });
+    draw();
+    drawLibrary();
+  },
+  assign: (s, i) => void assign(s, i),
+  remove(s) {
+    library = library.filter(x => x !== s);
+    tracks.forEach((t, i) => { if (t?.sample.id === s.id) { tracks[i] = null; pushVoice(i); } });
+    store.remove(s.id).catch(failed('Could not delete'));
+    writeSession();
+    draw();
+    drawLibrary();
+  },
+  matchProject: setBpm,
+  trackOf: s => tracks.flatMap((t, i) => (t?.sample.id === s.id ? [i] : [])),
+});
+
+async function importFiles(files: File[]) {
+  const problems: string[] = [];
+  let added = 0;
+  say('');
+  for (const [n, file] of files.entries()) {
+    importing = `Importing ${n + 1} of ${files.length}…`;
+    drawLibrary();
+    if (library.some(s => s.name === file.name && s.bytes === file.size)) { problems.push(`${file.name}: already imported.`); continue; }
+    try {
+      const data = await file.arrayBuffer();
+      let audio: Float32Array[];
+      try { audio = await decode(data); } catch { problems.push(`${file.name}: Safari cannot read this format. Convert it to WAV and try again.`); continue; }
+      const seconds = audio[0].length / SAMPLE_RATE;
+      if (seconds > MAX_SECONDS) { problems.push(`${file.name}: ${Math.round(seconds)} seconds is too long, the limit is ${MAX_SECONDS}.`); continue; }
+      if (seconds < 0.3) { problems.push(`${file.name}: too short to be a loop.`); continue; }
+      const auto = await analyzer.run({ name: file.name, channels: audio, sampleRate: SAMPLE_RATE });
+      const s: Sample = { id: crypto.randomUUID(), name: file.name, added: Date.now(), bytes: file.size, frames: audio[0].length, auto, manual: {} };
+      await store.add(s, data);
+      library.unshift(s);
+      added++;
+    } catch (err) {
+      problems.push(`${file.name}: ${(err as DOMException)?.name === 'QuotaExceededError' ? 'not enough storage space.' : err instanceof Error ? err.message : err}`);
+    }
+  }
+  importing = '';
+  if (added) isProtected = await protect(true);
+  say([added ? `Imported ${added} ${added === 1 ? 'loop' : 'loops'}.` : '', ...problems].filter(Boolean).join('\n'));
+  $('main').scrollTop = 0;
+  drawLibrary();
 }
 
 /* ---------- Events ---------- */
 
-el.play.onclick = () => void togglePlay();
-el.click.onclick = () => { click = !click; out.send({ type: 'click', on: click }); draw(); };
-$('#down').onclick = () => setBpm(bpm - 1);
-$('#up').onclick = () => setBpm(bpm + 1);
+el.play.onclick = () => void player.toggle();
+el.click.onclick = () => { player.setClick(!player.click); draw(); };
+$('#down').onclick = () => setBpm(player.bpm - 1);
+$('#up').onclick = () => setBpm(player.bpm + 1);
 $('#tap').onpointerdown = e => { const v = tap.tap(e.timeStamp); if (v) setBpm(v); };
 el.slider.oninput = () => setBpm(Number(el.slider.value));
 el.bpm.onfocus = () => el.bpm.select();
 el.bpm.onkeydown = e => { if (e.key === 'Enter') el.bpm.blur(); };
-el.bpm.onblur = () => { const v = parseFloat(el.bpm.value.replace(',', '.')); setBpm(v > 0 ? v : bpm); };
+el.bpm.onblur = () => { const v = parseFloat(el.bpm.value.replace(',', '.')); setBpm(v > 0 ? v : player.bpm); };
 
+const go = (to: typeof view, pick: number | null = null) => { view = to; picking = pick; $('main').scrollTop = 0; draw(); drawLibrary(); };
+document.querySelectorAll<HTMLElement>('[data-view]').forEach(b => { b.onclick = () => { say(''); go(b.dataset.view as typeof view); }; });
+$('#import').onclick = () => el.files.click();
+el.files.onchange = () => { const list = [...(el.files.files ?? [])]; el.files.value = ''; if (list.length) void importFiles(list); };
+el.list.onclick = e => {
+  const id = (e.target as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id;
+  const s = library.find(x => x.id === id);
+  if (!s) return;
+  if (picking === null) return editor.show(s);
+  const i = picking;
+  void assign(s, i).then(() => go('tracks'));
+};
 cards.forEach((card, i) => {
-  const file = $<HTMLInputElement>('.file', card);
-  $('.pick', card).onclick = () => file.click();
-  file.onchange = () => { const f = file.files?.[0]; file.value = ''; if (f) void importFile(i, f); };
-  const setBars = (f: (bars: number) => number) => () => {
-    const t = tracks[i]!;
-    t.bars = Math.min(MAX_LOOP_BARS, Math.max(1, f(t.bars)));
-    t.sure = true;
-    draw();
-    renderSoon(250);
-  };
-  $('.half', card).onclick = setBars(b => b / 2);
-  $('.double', card).onclick = setBars(b => b * 2);
-  $('.less', card).onclick = setBars(b => b - 1);
-  $('.more', card).onclick = setBars(b => b + 1);
-  card.querySelectorAll<HTMLElement>('.seg button').forEach(b => {
-    b.onclick = () => { tracks[i]!.character = b.dataset.c as Character; draw(); renderSoon(); };
-  });
-  $('.mute', card).onclick = () => { tracks[i]!.muted = !tracks[i]!.muted; sendGain(i); draw(); };
-  $('.vol', card).oninput = e => { tracks[i]!.volume = Number((e.target as HTMLInputElement).value); sendGain(i); };
-  $('.match', card).onclick = () => { const t = tracks[i]!; setBpm(bpmOf(t.frames, t.bars, SAMPLE_RATE)); };
+  $('.edit', card).onclick = () => editor.show(tracks[i]!.sample);
+  $('.pick', card).onclick = () => { say(''); go('library', i); };
+  const gain = () => { const t = tracks[i]!; player.setGain(i, t.volume, t.muted); saveSession(); };
+  $('.mute', card).onclick = () => { tracks[i]!.muted = !tracks[i]!.muted; gain(); draw(); };
+  $('.vol', card).oninput = e => { tracks[i]!.volume = Number((e.target as HTMLInputElement).value); gain(); };
 });
-
-out.onState = s => {
-  if (s.playing !== player.playing || s.bar !== player.bar || s.beat !== player.beat) { player = s; drawPlayer(); }
-};
-out.onContext = state => {
-  if (!player.playing) return;
-  if (state === 'running') say();
-  else say('Audio was interrupted. Tap Continue.');
-  el.play.textContent = state === 'running' ? 'Stop' : 'Continue';
-};
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && player.playing && out.contextState !== 'running') void out.resume();
-});
+player.onChange = draw;
+player.onState = drawPlayer;
+player.onMessage = say;
+document.addEventListener('visibilitychange', () => { if (document.hidden) writeSession(); });
 document.addEventListener('gesturestart', e => e.preventDefault());
 
 /* ---------- Start ---------- */
 
-setTrack(0, 'Demo drums 124 BPM', demoDrums(SAMPLE_RATE), 'drums');
-setTrack(1, 'Demo chords 100 BPM', demoChords(SAMPLE_RATE), 'tonal');
+async function start() {
+  const [samples, session] = await Promise.all([store.samples(), store.session()]);
+  library = samples.sort((a, b) => b.added - a.added);
+  isProtected = await protect(false);
+  if (!session) {
+    for (const [demo, name, make] of [['chords', 'Demo chords 100 BPM', demoChords], ['drums', 'Demo drums 124 BPM', demoDrums]] as const) {
+      const audio = make(SAMPLE_RATE);
+      const auto = await analyzer.run({ name, channels: audio, sampleRate: SAMPLE_RATE });
+      const s: Sample = { id: `demo-${demo}`, name, added: demo === 'drums' ? 1 : 0, bytes: 0, frames: audio[0].length, auto, manual: {}, demo };
+      await store.add(s);
+      library.unshift(s);
+    }
+    await Promise.all([assign(library[0], 0), assign(library[1], 1)]);
+    writeSession();
+  } else {
+    player.setBpm(session.bpm);
+    await Promise.all(session.tracks.slice(0, TRACKS).map((t, i) => {
+      const s = t && library.find(x => x.id === t.sample);
+      return s ? assign(s, i, t.volume, t.muted) : undefined;
+    }));
+  }
+}
+
+draw();
+drawLibrary();
 drawPlayer();
+start().catch(failed('Could not open the saved loops')).finally(() => { draw(); drawLibrary(); });
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

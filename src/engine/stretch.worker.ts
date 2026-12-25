@@ -7,7 +7,7 @@ self.onmessage = async (e: MessageEvent<{ id: number; job: StretchJob }>) => {
   const { id, job } = e.data;
   try {
     const channels = renderLoop(await ready, job);
-    (self as unknown as Worker).postMessage({ id, channels }, channels.map(c => c.buffer as ArrayBuffer));
+    (self as unknown as Worker).postMessage({ id, result: channels }, channels.map(c => c.buffer as ArrayBuffer));
   } catch (err) {
     self.postMessage({ id, error: String(err) });
   }

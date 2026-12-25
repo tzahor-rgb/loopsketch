@@ -1,5 +1,8 @@
 import workletUrl from './player.worklet.ts?worker&url';
 import StretchWorker from './stretch.worker.ts?worker';
+import AnalyzeWorker from './analyze.worker.ts?worker';
+import { formatOf, mp3Gap, readAiff, trimMp3 } from '../lib/formats';
+import type { Auto } from '../lib/loop';
 import type { StretchJob } from './stretch';
 import type { ToPlayer } from './player.worklet';
 
@@ -72,23 +75,22 @@ export class AudioOut {
   }
 }
 
-/** One background worker, one job at a time, to keep iPhone memory use low. */
-export class Stretcher {
-  private worker = new StretchWorker();
+/** Runs one job at a time in a background worker. */
+class Jobs<Job, Result> {
   private next = 0;
-  private waiting = new Map<number, { ok: (c: Float32Array[]) => void; fail: (e: Error) => void }>();
-  constructor() {
-    this.worker.onmessage = e => {
+  private waiting = new Map<number, { ok: (r: Result) => void; fail: (e: Error) => void }>();
+  constructor(private worker: Worker) {
+    worker.onmessage = e => {
       const p = this.waiting.get(e.data.id);
       this.waiting.delete(e.data.id);
-      if (e.data.error) p?.fail(new Error(e.data.error)); else p?.ok(e.data.channels);
+      if (e.data.error) p?.fail(new Error(e.data.error)); else p?.ok(e.data.result);
     };
-    this.worker.onerror = () => {
+    worker.onerror = () => {
       this.waiting.forEach(p => p.fail(new Error('Audio worker failed')));
       this.waiting.clear();
     };
   }
-  render(job: StretchJob): Promise<Float32Array[]> {
+  run(job: Job): Promise<Result> {
     const id = this.next++;
     return new Promise((ok, fail) => {
       this.waiting.set(id, { ok, fail });
@@ -97,8 +99,29 @@ export class Stretcher {
   }
 }
 
+export const stretcher = new Jobs<StretchJob, Float32Array[]>(new StretchWorker());
+export const analyzer = new Jobs<{ name: string; channels: Float32Array[]; sampleRate: number }, Auto>(new AnalyzeWorker());
+
+const offline = (channels: number, frames: number) => new OfflineAudioContext(channels, frames, SAMPLE_RATE);
+
+/** Decodes a file to 48 kHz. Uses our own reader for AIFF if the browser refuses it. */
 export async function decode(data: ArrayBuffer): Promise<Float32Array[]> {
-  const ctx = new OfflineAudioContext(2, 1, SAMPLE_RATE);
-  const buf = await ctx.decodeAudioData(data);
-  return Array.from({ length: Math.min(2, buf.numberOfChannels) }, (_, c) => buf.getChannelData(c).slice());
+  let buf: AudioBuffer;
+  const gap = formatOf(data) === 'mp3' ? mp3Gap(data) : null;
+  try {
+    // decodeAudioData takes the buffer away, so give it a copy.
+    buf = await offline(2, 1).decodeAudioData(data.slice(0));
+  } catch (err) {
+    const own = formatOf(data) === 'aiff' ? readAiff(data) : null;
+    if (!own) throw err;
+    const ctx = offline(own.channels.length, Math.round((own.channels[0].length * SAMPLE_RATE) / own.sampleRate));
+    const src = ctx.createBufferSource();
+    src.buffer = ctx.createBuffer(own.channels.length, own.channels[0].length, own.sampleRate);
+    own.channels.forEach((c, i) => src.buffer!.copyToChannel(c as Float32Array<ArrayBuffer>, i));
+    src.connect(ctx.destination);
+    src.start();
+    buf = await ctx.startRendering();
+  }
+  const channels = Array.from({ length: Math.min(2, buf.numberOfChannels) }, (_, c) => buf.getChannelData(c).slice());
+  return gap ? trimMp3(channels, SAMPLE_RATE, gap) : channels;
 }

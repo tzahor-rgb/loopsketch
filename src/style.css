@@ -26,22 +26,46 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 30px;
 
 main { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 12px 16px; }
 .track { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px 14px; margin-bottom: 12px; }
-.track.empty .controls { display: none; }
-.head { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
-.name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pick { flex: none; }
-.info { color: var(--dim); font-size: 14px; margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
-.info.warn { color: var(--accent); }
-.controls { display: grid; gap: 10px; }
-.row { display: flex; gap: 14px; align-items: center; justify-content: space-between; }
-.row > span { color: var(--dim); font-size: 14px; }
-.bars, .seg { display: flex; align-items: center; gap: 4px; }
-.bars button { padding: 0 8px; min-width: 44px; }
-.count { min-width: 30px; text-align: center; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.seg button { min-width: 84px; }
+.track.empty :is(.vol-row, .edit) { display: none; }
+[hidden] { display: none !important; }
+.track .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.info { color: var(--dim); font-size: 14px; margin: 4px 0 8px; font-variant-numeric: tabular-nums; }
+.row { display: flex; gap: 14px; align-items: center; margin-bottom: 8px; }
 .row .mute { min-width: 76px; }
-#message { color: var(--accent); min-height: 24px; }
+.seg { display: flex; gap: 6px; }
+.seg.wide button { flex: 1; min-width: 0; padding: 0 6px; }
+.tabs { margin-top: 4px; }
+.warn { color: var(--accent) !important; }
+#message { color: var(--accent); white-space: pre-line; }
+#message:not(:empty) { padding-bottom: 12px; }
+#import { width: 100%; min-height: 56px; font-weight: 600; }
+#picking { color: var(--accent); }
+#picking:not(:empty) { padding-top: 12px; }
+#list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 12px 0; }
+.loop { text-align: left; padding: 10px 14px; background: var(--card); min-height: 64px; }
+.loop b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loop span { color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; }
+.loop small { float: right; color: var(--dim); font-size: 13px; line-height: 20px; }
+.blank, #storage { color: var(--dim); font-size: 14px; }
 footer { color: var(--dim); font-size: 13px; padding: 8px 0; }
+
+.sheet { width: 100%; max-width: 640px; height: 100dvh; max-height: none; margin: 0 auto; padding: 0; border: 0; background: var(--bg); color: var(--text); overflow: hidden; }
+.sheet[open] { display: flex; flex-direction: column; }
+.sheet::backdrop { background: var(--bg); }
+.sheet-head { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: calc(env(safe-area-inset-top) + 10px) 16px 10px; border-bottom: 1px solid var(--line); }
+.title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 16px calc(env(safe-area-inset-bottom) + 24px); display: flex; flex-direction: column; gap: 22px; }
+.sheet-body > * { flex: none; }
+.field { display: grid; gap: 8px; }
+.label { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.label span { font-weight: 600; }
+.label em, .note { font-style: normal; font-size: 14px; color: var(--dim); }
+.line { display: flex; gap: 8px; align-items: center; }
+.line button { flex: none; width: 64px; }
+.num { flex: 1; min-width: 0; width: 0; border: 0; padding: 0; background: none; text-align: center; font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text; }
+.roots { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.roots button { min-width: 0; padding: 0; }
+.danger { background: #b3362b; border-color: #b3362b; }
 
 nav { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 12px; align-items: center; padding: 10px 16px calc(env(safe-area-inset-bottom) + 10px); border-top: 1px solid var(--line); }
 #play { min-height: 60px; font-size: 20px; font-weight: 600; }

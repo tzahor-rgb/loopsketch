@@ -1,0 +1,78 @@
+/** Everything kept on the device: original files, their settings and the current session. */
+import type { Auto, Manual } from './lib/loop';
+
+export interface Sample {
+  id: string;
+  name: string;
+  added: number;
+  bytes: number;
+  /** Decoded length at the app's sample rate, after encoder silence is removed. */
+  frames: number;
+  auto: Auto;
+  manual: Manual;
+  demo?: 'drums' | 'chords';
+}
+export interface Session {
+  bpm: number;
+  tracks: ({ sample: string; volume: number; muted: boolean } | null)[];
+}
+
+let opening: Promise<IDBDatabase> | null = null;
+const open = () => (opening ??= new Promise<IDBDatabase>((ok, fail) => {
+  const r = indexedDB.open('loopsketch', 1);
+  r.onupgradeneeded = () => {
+    r.result.createObjectStore('samples', { keyPath: 'id' });
+    r.result.createObjectStore('files');
+    r.result.createObjectStore('state');
+  };
+  r.onsuccess = () => {
+    // iOS can close the database while the app is in the background; reopen on next use.
+    r.result.onclose = () => { opening = null; };
+    ok(r.result);
+  };
+  r.onerror = () => { opening = null; fail(r.error); };
+}));
+
+async function run<T>(stores: string[], mode: IDBTransactionMode, work: (tx: IDBTransaction) => IDBRequest<T> | void): Promise<T> {
+  const attempt = async () => {
+    const tx = (await open()).transaction(stores, mode);
+    return new Promise<T>((ok, fail) => {
+      const req = work(tx);
+      tx.oncomplete = () => ok(req?.result as T);
+      tx.onabort = tx.onerror = () => fail(tx.error ?? new Error('Storage failed'));
+    });
+  };
+  try {
+    return await attempt();
+  } catch (err) {
+    if ((err as DOMException)?.name !== 'InvalidStateError') throw err;
+    opening = null;
+    return attempt();
+  }
+}
+
+export const store = {
+  samples: () => run<Sample[]>(['samples'], 'readonly', tx => tx.objectStore('samples').getAll()),
+  file: (id: string) => run<ArrayBuffer | undefined>(['files'], 'readonly', tx => tx.objectStore('files').get(id)),
+  add: (s: Sample, file?: ArrayBuffer) => run<unknown>(['samples', 'files'], 'readwrite', tx => {
+    tx.objectStore('samples').put(s);
+    if (file) tx.objectStore('files').put(file, s.id);
+  }),
+  save: (s: Sample) => run<unknown>(['samples'], 'readwrite', tx => { tx.objectStore('samples').put(s); }),
+  remove: (id: string) => run<unknown>(['samples', 'files'], 'readwrite', tx => {
+    tx.objectStore('samples').delete(id);
+    tx.objectStore('files').delete(id);
+  }),
+  session: () => run<Session | undefined>(['state'], 'readonly', tx => tx.objectStore('state').get('session')),
+  saveSession: (s: Session) => run<unknown>(['state'], 'readwrite', tx => { tx.objectStore('state').put(s, 'session'); }),
+};
+
+/** Asks the browser not to clear our data. Returns whether it agreed. */
+export async function protect(ask: boolean): Promise<boolean> {
+  try {
+    if (await navigator.storage.persisted()) return true;
+    return ask ? await navigator.storage.persist() : false;
+  } catch {
+    return false;
+  }
+}
