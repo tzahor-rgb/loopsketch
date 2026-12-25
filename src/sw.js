@@ -1,0 +1,26 @@
+// Template: vite.config.ts fills in VERSION and FILES at build time.
+const CACHE = 'loopsketch-__VERSION__';
+const FILES = __FILES__;
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys()
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('loopsketch-') && k !== CACHE).map(k => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  if (e.request.mode === 'navigate') {
+    // Newest version when online, cached version when offline or slow.
+    e.respondWith((async () => {
+      const cached = await caches.open(CACHE).then(c => c.match('./'));
+      const net = fetch(e.request).then(r => (r.ok ? r : cached ?? r));
+      if (!cached) return net;
+      return Promise.race([net.catch(() => cached), new Promise(r => setTimeout(() => r(cached), 3000))]);
+    })());
+    return;
+  }
+  e.respondWith(caches.match(e.request).then(hit => hit ?? fetch(e.request)));
+});

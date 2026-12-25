@@ -1,0 +1,7 @@
+node_modules
+dist
+*.wav
+*.aif
+*.aiff
+*.mp3
+*.m4a
