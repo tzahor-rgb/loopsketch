@@ -121,7 +121,7 @@ export class ExportSheet {
     const time = `${Math.floor(d.seconds / 60)}:${String(Math.round(d.seconds % 60)).padStart(2, '0')}`;
     sum.textContent = `${span(...x)}, ${time}. WAV, 24-bit, 48 kHz, about ${Math.max(1, Math.round(d.seconds * 0.288 * audio))} MB.`
       + (this.stems ? ' All stems start at the first bar and have the same length, silence included.' : '')
-      + (this.live ? ' The Live project is a ZIP with every track in place. Unpack it on the computer, then open the .als file.' : '')
+      + (this.live ? ' The Live project is a ZIP with a clip for every part that plays. Unpack it on the computer, then open the .als file.' : '')
       + (d.muted ? ` ${d.muted} muted ${d.muted === 1 ? 'track is' : 'tracks are'} left out.` : '');
     go.textContent = n === 1 ? 'Export 1 file' : `Export ${n} files`;
     go.disabled = false;

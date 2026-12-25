@@ -94,7 +94,8 @@ main { flex: 1; min-height: 0; }
 .loop { text-align: left; padding: 10px 14px; background: var(--card); min-height: 64px; }
 .loop b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .loop span { color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; }
-.loop small { float: right; color: var(--dim); font-size: 13px; line-height: 20px; }
+.loop.used { border-color: var(--c); background: color-mix(in srgb, var(--c) 14%, var(--card)); box-shadow: inset 4px 0 var(--c); }
+.loop small { float: right; margin-left: 8px; padding: 0 8px; border-radius: 11px; background: var(--c); color: var(--on); font-size: 13px; font-weight: 600; line-height: 22px; }
 .blank, #storage { color: var(--dim); font-size: 14px; }
 footer { color: var(--dim); font-size: 13px; padding: 8px 0; }
 

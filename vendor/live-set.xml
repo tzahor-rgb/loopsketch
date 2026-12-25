@@ -316,21 +316,21 @@
 <Sample>
 <ArrangerAutomation>
 <Events>
-<AudioClip Id="0" Time="0">
+<AudioClip Id="{{CLIP}}" Time="{{START}}">
 <LomId Value="0" />
 <LomIdView Value="0" />
-<CurrentStart Value="0" />
-<CurrentEnd Value="{{BEATS}}" />
+<CurrentStart Value="{{START}}" />
+<CurrentEnd Value="{{END}}" />
 <Loop>
-<LoopStart Value="0" />
-<LoopEnd Value="{{BEATS}}" />
+<LoopStart Value="{{START}}" />
+<LoopEnd Value="{{END}}" />
 <StartRelative Value="0" />
 <LoopOn Value="false" />
-<OutMarker Value="{{BEATS}}" />
-<HiddenLoopStart Value="0" />
-<HiddenLoopEnd Value="{{BEATS}}" />
+<OutMarker Value="{{END}}" />
+<HiddenLoopStart Value="{{START}}" />
+<HiddenLoopEnd Value="{{END}}" />
 </Loop>
-<Name Value="{{NAME}}" />
+<Name Value="{{CLIPNAME}}" />
 <Annotation Value="" />
 <ColorIndex Value="{{CLIPCOLOR}}" />
 <LaunchMode Value="0" />
@@ -2557,7 +2557,7 @@
 <ViewStateFxSlotCount Value="4" />
 <ViewStateSessionMixerHeight Value="120" />
 <Locators>
-<Locators />
+<Locators>{{LOCATORS}}</Locators>
 </Locators>
 <DetailClipKeyMidis />
 <TracksListWrapper LomId="0" />

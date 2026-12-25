@@ -12,7 +12,7 @@ import { clampShift, freshPitch, pitchState, toggleLock, type Pitch } from './li
 import { fitLoop, takeRegion } from './lib/loop';
 import { History } from './lib/history';
 import * as S from './lib/song';
-import { liveProject } from './lib/live';
+import { clipsOf, liveProject, markersOf } from './lib/live';
 import { fileName } from './lib/wav';
 import { protect, store, type Project, type Sample, type Session } from './store';
 import { $, escape, fmt } from './ui/dom';
@@ -208,11 +208,11 @@ function drawLibrary() {
   $('#picking').textContent = latch === 'delete' ? 'Tap the loop you want to delete' : latch === 'rename' ? 'Tap the loop you want to rename'
     : picking ? `Choose a loop to replace "${picking.sample.name}"` : '';
   el.list.innerHTML = library.map(s => {
-    const n = tracks.filter(t => t.sample.id === s.id).length;
+    const n = tracks.filter(t => t.sample.id === s.id).length, first = tracks.findIndex(t => t.sample.id === s.id);
     const on = preview?.id === s.id;
     return `<div class="item"><button class="hear${on ? ' on' : ''}" data-hear="${s.id}" aria-label="${on ? 'Stop preview' : 'Preview'}">${on ? '■' : '▶\uFE0E'}</button>
-      <button class="loop${armed === s.id ? ' danger' : ''}" data-id="${s.id}"><b>${escape(s.name)}</b>
-      <span class="${bpmDoubt(s) || keyDoubt(s) ? 'warn' : ''}">${armed === s.id ? deleteText(s, n) : escape(summary(s))}</span>${n && armed !== s.id ? `<small>${n > 1 ? `${n}× ` : ''}in use</small>` : ''}</button>
+      <button class="loop${armed === s.id ? ' danger' : n ? ` used t${first % 8}` : ''}" data-id="${s.id}">${n && armed !== s.id ? `<small aria-label="In use">✓${n > 1 ? ` ×${n}` : ''}</small>` : ''}<b>${escape(s.name)}</b>
+      <span class="${bpmDoubt(s) || keyDoubt(s) ? 'warn' : ''}">${armed === s.id ? deleteText(s, n) : escape(summary(s))}</span></button>
       <button class="plus" data-add="${s.id}" aria-label="Add as a track"${tracks.length >= MAX_TRACKS || latch || picking ? ' disabled' : ''}>${icon('<path d="M12 5v14M5 12h14"/>')}</button></div>`;
   }).join('') || '<p class="blank">No loops yet. Use the first two buttons to import files or a whole folder.</p>';
   const mb = library.reduce((n, s) => n + s.bytes, 0) / 1e6;
@@ -803,9 +803,10 @@ async function runExport(c: ExportChoice) {
     for (const f of files) all.push({ crc: f.crc, file: new File([f.blob ?? await (await folder!.getFileHandle(f.name)).getFile()], f.name, { type: 'audio/wav' }) });
     const ready: { file: File; crc?: number }[] = c.stems ? [...all] : all.slice(0, c.mix ? 1 : 0);
     if (c.live) {
-      const parts = all.slice(c.mix ? 1 : 0).map((x, i) => ({ name: niceName(chosen[i].sample), number: tracks.indexOf(chosen[i]) + 1, data: x.file, crc: x.crc }));
+      const arranged = { ...song(), sections: visibleSections() };
+      const parts = all.slice(c.mix ? 1 : 0).map((x, i) => ({ name: niceName(chosen[i].sample), number: tracks.indexOf(chosen[i]) + 1, data: x.file, crc: x.crc, clips: clipsOf(arranged, tracks.indexOf(chosen[i]), c.from, c.to) }));
       const name = `${title} - ${info}`;
-      ready.push({ file: new File([await liveProject(name, bpm, SAMPLE_RATE, parts, projectKey)], `${name} - Ableton Live.zip`, { type: 'application/zip' }) });
+      ready.push({ file: new File([await liveProject(name, bpm, SAMPLE_RATE, parts, projectKey, markersOf(arranged, c.from, c.to))], `${name} - Ableton Live.zip`, { type: 'application/zip' }) });
     }
     if (stopped) return;
     const seconds = (all[0].file.size - 44) / 6 / SAMPLE_RATE, loud = files.filter(f => f.over);
