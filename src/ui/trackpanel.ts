@@ -87,6 +87,8 @@ export class TrackPanel {
     const t = this.act.info(this.track), r = this.sheet.body;
     if (!t) return this.close();
     this.sheet.title = t.name;
+    this.sheet.root.classList.add('tinted');
+    this.sheet.root.style.setProperty('--c', `var(--c${this.track % 8})`);
     $('.info', r).textContent = t.summary;
     $<HTMLInputElement>('.vol', r).value = String(t.volume);
     $('.vol-text', r).textContent = `${Math.round(t.volume * 100)}%`;

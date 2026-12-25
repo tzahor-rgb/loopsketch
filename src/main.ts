@@ -91,7 +91,7 @@ $('#app').innerHTML = `
     <div id="grid"></div>
     <div class="tools">
       <div class="seg wide" id="select-tools"><button data-do="copy">Copy</button><button data-do="paste">Paste</button><button data-do="fill">Fill</button><button data-do="clear">Clear</button><button data-do="extend">Extend</button><button data-do="section">Name</button></div>
-      <div class="seg wide"><button data-mode="draw">Draw</button><button data-mode="select">Select</button><button id="loop">Loop</button><button id="undo" aria-label="Undo">${icon('<path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 0 1 0 11h-4"/>')}</button><button id="redo" aria-label="Redo">${icon('<path d="M16 5l4 4-4 4M20 9H10a5.5 5.5 0 0 0 0 11h4"/>')}</button></div>
+      <div class="bar"><div class="switch"><button data-mode="draw">Draw</button><button data-mode="select">Select</button></div><button id="loop">Loop</button><button id="undo" aria-label="Undo">${icon('<path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 0 1 0 11h-4"/>')}</button><button id="redo" aria-label="Redo">${icon('<path d="M16 5l4 4-4 4M20 9H10a5.5 5.5 0 0 0 0 11h4"/>')}</button></div>
     </div>
   </main>
   <main id="library">
@@ -105,13 +105,13 @@ $('#app').innerHTML = `
     <p id="picking"></p>
     <div id="list"></div>
     <p id="storage"></p>
-    <footer>Stage 6 test · v${__APP_VERSION__}</footer>
+    <footer>LoopSketch v${__APP_VERSION__}</footer>
     <input id="files" type="file" multiple accept="audio/*,.wav,.wave,.aif,.aiff,.aifc,.mp3" hidden>
     <input id="folder" type="file" webkitdirectory multiple hidden>
   </main>
   <nav>
-    <button id="click">Click</button>
-    <button id="play">Play</button>
+    <button id="click"><i class="led"></i>Click</button>
+    <button id="play"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path class="go" d="M7 4.5v15l12-7.500z"/><rect class="halt" x="6" y="6" width="12" height="12" rx="1.500"/></svg><span>Play</span></button>
     <button id="pos" aria-label="Go to bar"><b>1</b><span class="beats"><i></i><i></i><i></i><i></i></span></button>
   </nav>`;
 
@@ -229,7 +229,7 @@ let shownPage = 0;
 let wasPlaying = false;
 function drawPlayer() {
   const { playing, bar, beat } = player.state;
-  el.play.textContent = player.interrupted ? 'Continue' : playing ? 'Stop' : 'Play';
+  $('span', el.play).textContent = player.interrupted ? 'Continue' : playing ? 'Stop' : 'Play';
   el.play.classList.toggle('on', playing);
   el.bar.textContent = String((playing ? bar : startBar) + 1);
   el.beats.forEach((b, i) => b.classList.toggle('on', playing && i === beat));
@@ -353,6 +353,7 @@ const grid = new Grid($('#grid'), {
     draw();
   },
   openTrack: i => panel.show(i),
+  openLoops: () => { say(''); go('library'); },
   mute(i) { mark(); tracks[i].muted = !tracks[i].muted; pushGains(); mark(); saveSession(); draw(); },
   section: i => sectionSheet.show(i),
   jump: block => goTo(block * S.BLOCK_BARS),
@@ -803,8 +804,8 @@ async function runExport(c: ExportChoice) {
     const ready: { file: File; crc?: number }[] = c.stems ? [...all] : all.slice(0, c.mix ? 1 : 0);
     if (c.live) {
       const parts = all.slice(c.mix ? 1 : 0).map((x, i) => ({ name: niceName(chosen[i].sample), number: tracks.indexOf(chosen[i]) + 1, data: x.file, crc: x.crc }));
-      const name = `${title}${part}`;
-      ready.push({ file: new File([await liveProject(name, bpm, SAMPLE_RATE, parts)], `${name} - Ableton Live.zip`, { type: 'application/zip' }) });
+      const name = `${title} - ${info}`;
+      ready.push({ file: new File([await liveProject(name, bpm, SAMPLE_RATE, parts, projectKey)], `${name} - Ableton Live.zip`, { type: 'application/zip' }) });
     }
     if (stopped) return;
     const seconds = (all[0].file.size - 44) / 6 / SAMPLE_RATE, loud = files.filter(f => f.over);

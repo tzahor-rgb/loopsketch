@@ -2532,8 +2532,8 @@
 <Fixed Value="false" />
 </Grid>
 <ScaleInformation>
-<RootNote Value="0" />
-<Name Value="Major" />
+<RootNote Value="{{ROOT}}" />
+<Name Value="{{SCALE}}" />
 </ScaleInformation>
 <SmpteFormat Value="0" />
 <TimeSelection>

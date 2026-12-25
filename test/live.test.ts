@@ -19,6 +19,13 @@ test('Live set: every track in order, in tempo, from the first bar', () => {
   expect(x).toContain('SecTime="0.015625" BeatTime="0.03125"');
 });
 
+test('Live set: project key', () => {
+  const scale = (x: string) => /<ScaleInformation>\s*<RootNote Value="(\d+)" \/>\s*<Name Value="(\w+)"/.exec(x)!.slice(1);
+  expect(scale(liveSet(120, 48000, tracks, { root: 9, mode: 'minor' }))).toEqual(['9', 'Minor']);
+  expect(scale(liveSet(120, 48000, tracks, { root: 6, mode: 'major' }))).toEqual(['6', 'Major']);
+  expect(scale(liveSet(120, 48000, tracks))).toEqual(['0', 'Major']);
+});
+
 test('Live set: ids of automation targets are unique and below the next free one', () => {
   const x = liveSet(97.35, 48000, tracks), ids = [...x.matchAll(/<(?:\w*ModulationTarget|AutomationTarget|Pointee) Id="(\d+)"/g)].map(m => Number(m[1]));
   expect(new Set(ids).size).toBe(ids.length);

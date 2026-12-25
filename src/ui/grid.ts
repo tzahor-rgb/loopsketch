@@ -20,6 +20,7 @@ export interface GridActions {
   strokeEnd(): void;
   select(r: Range): void;
   openTrack(i: number): void;
+  openLoops(): void;
   mute(i: number): void;
   section(i: number): void;
   jump(block: number): void;
@@ -35,7 +36,9 @@ export class Grid {
     root.innerHTML = `
       <div class="top"><div class="corner"></div><div class="lane"><div class="names"></div><div class="ruler"></div></div></div>
       <div class="rows"><div class="heads"></div><div class="cells"></div><div class="playhead" hidden></div></div>
-      <p class="blank" hidden>No tracks yet. Open Loops and tap + next to a loop.</p>`;
+      <div class="empty" hidden><p>No tracks yet.<br>Open Loops and tap + next to a loop.</p><button class="big">Open Loops</button></div>`;
+    $('.empty button', root).onclick = () => this.act.openLoops();
+    new ResizeObserver(() => this.fit()).observe(root);
     this.bindCells($('.cells', root));
     this.bindRuler($('.ruler', root));
     $('.names', root).onclick = e => {
@@ -50,6 +53,14 @@ export class Grid {
     };
   }
 
+  /** Rows share the height that is there: easier to hit with few tracks, and all 8 fit without scrolling. */
+  private fit() {
+    const n = this.view?.tracks.length;
+    if (!n || !this.root.clientHeight) return;
+    const room = this.root.clientHeight - $('.top', this.root).offsetHeight;
+    this.root.style.setProperty('--row', `${Math.max(46, Math.min(72, Math.floor(room / n)))}px`);
+  }
+
   draw(v: GridView) {
     this.view = v;
     const first = v.page * PAGE;
@@ -58,7 +69,8 @@ export class Grid {
     const cells = $('.cells', this.root), heads = $('.heads', this.root), ruler = $('.ruler', this.root);
 
     // Elements are rebuilt only when the layout changes, so a finger that is down keeps its target.
-    $('.blank', this.root).hidden = n > 0;
+    $('.empty', this.root).hidden = n > 0;
+    $('.top', this.root).hidden = n === 0;
     const signature = String(n);
     if (signature !== this.signature) {
       this.signature = signature;
@@ -79,7 +91,7 @@ export class Grid {
       const y = Math.floor(i / PAGE), x = first + (i % PAGE);
       const on = v.song.rows[y][x];
       const again = on && barInRun(v.song.rows[y], x * BLOCK_BARS) % v.loopBars[y] !== 0;
-      c.className = `t${y % 8}${on ? ' on' : ''}${again ? ' mid' : ''}${v.tracks[y].silent ? ' silent' : ''}${r && y >= r.top && y <= r.bottom && x >= r.from && x <= r.to ? ' sel' : ''}`;
+      c.className = `t${y % 8}${on ? ' on' : x % 4 > 1 ? ' shade' : ''}${again ? ' mid' : ''}${v.tracks[y].silent ? ' silent' : ''}${r && y >= r.top && y <= r.bottom && x >= r.from && x <= r.to ? ' sel' : ''}`;
     });
     [...ruler.children].forEach((c, i) => {
       const x = first + i;
@@ -91,6 +103,7 @@ export class Grid {
       const a = Math.max(s.start, first), b = Math.min(s.start + s.len, first + PAGE, blocksOf(v.song));
       return b <= a ? '' : `<button data-sec="${i}" class="${names[i].alt ? 'alt' : ''}" style="left:${((a - first) / PAGE) * 100}%;width:${((b - a) / PAGE) * 100}%">${escape(names[i].text)}</button>`;
     }).join('');
+    this.fit();
   }
 
   /** Position in blocks, or null to hide. */
