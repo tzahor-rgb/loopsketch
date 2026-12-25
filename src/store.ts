@@ -2,6 +2,7 @@
 import type { Key } from './lib/keys';
 import type { Pitch } from './lib/keysync';
 import type { Auto, Manual } from './lib/loop';
+import type { Section } from './lib/song';
 
 export interface Sample {
   id: string;
@@ -19,7 +20,11 @@ export interface Session {
   key?: Key | null;
   /** Loop that the project key was taken from. */
   keyFrom?: string | null;
-  tracks: ({ sample: string; volume: number; muted: boolean; pitch?: Pitch } | null)[];
+  tracks: ({ sample: string; volume: number; muted: boolean; pitch?: Pitch; pan?: number; solo?: boolean; cells?: boolean[] } | null)[];
+  bars?: number;
+  sections?: Section[];
+  loop?: { on: boolean; from: number; to: number };
+  start?: number;
 }
 
 let opening: Promise<IDBDatabase> | null = null;

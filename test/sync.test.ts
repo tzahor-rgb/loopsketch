@@ -21,6 +21,7 @@ const clicks = (bars: number, bpm: number) => {
   }
   return c;
 };
+/** Output with the limiter's constant delay removed for a run that starts at play(). */
 const run = (core: LoopCore, frames: number) => {
   const L = new Float32Array(frames), R = new Float32Array(frames);
   for (let i = 0; i < frames; i += 128) core.process(L.subarray(i, i + 128), R.subarray(i, i + 128));
@@ -29,13 +30,14 @@ const run = (core: LoopCore, frames: number) => {
 
 test.each([60, 93, 127.3, 174, 200])('two click tracks stay sample-locked for 128 bars at %s BPM', bpm => {
   const core = new LoopCore(sr, 2);
+  core.setPlan({ bars: 128, rows: [null, null], loop: null });
   // Different loop lengths, so rounding differs between them.
   core.update({ bpm, loops: [{ channels: [impulses(1, bpm), new Float32Array(loopFrames(1, bpm, sr))], bars: 1 }, { channels: [new Float32Array(loopFrames(8, bpm, sr)), impulses(8, bpm)], bars: 8 }] });
   core.play();
   const [L, R] = run(core, loopFrames(128, bpm, sr) + 128);
   let worst = 0;
   for (let bar = 0; bar < 128; bar++) {
-    const ideal = Math.round(bar * framesPerBar(bpm, sr));
+    const ideal = Math.round(bar * framesPerBar(bpm, sr)) + core.latency;
     for (const ch of [L, R]) {
       let hit = -99;
       for (let d = -40; d <= 40; d++) if (ch[ideal + d] > 0.4 || (bar === 0 && ch[ideal + d] > 0)) { hit = d; break; }
@@ -91,6 +93,7 @@ test('original tempo is bit-exact', async () => {
 
 test('tempo change lands on the next bar line and stays in phase', () => {
   const core = new LoopCore(sr, 1);
+  core.setPlan({ bars: 128, rows: [null], loop: null });
   core.update({ bpm: 120, loops: [{ channels: [impulses(4, 120)], bars: 4 }] });
   core.play();
   const [a] = run(core, 96000 + 24064); // into bar 2
@@ -98,20 +101,21 @@ test('tempo change lands on the next bar line and stays in phase', () => {
   expect(core.position.swapping).toBe(true);
   const [b] = run(core, 600064);
   const all = new Float32Array(a.length + b.length); all.set(a); all.set(b, a.length);
-  const hits = [...all.keys()].filter(i => all[i] > 0.3);
+  const hits = [...all.keys()].filter(i => all[i] > 0.005).map(i => i - core.latency);
   // bar 1-2 at 24000 per beat, then from frame 192000 at 28800 per beat
   const want: number[] = [];
   for (let i = 1; i < 8; i++) want.push(i * 24000);
-  for (let f = 192000; f < all.length; f += 28800) want.push(f);
+  for (let f = 192000; f < all.length - core.latency; f += 28800) want.push(f);
   expect(hits).toEqual(want);
 });
 
 test('stop fades out, and restart begins at bar 1', () => {
   const core = new LoopCore(sr, 1);
+  core.setPlan({ bars: 128, rows: [null], loop: null });
   core.update({ bpm: 120, loops: [{ channels: [new Float32Array(96000).fill(0.8)], bars: 1 }] });
   core.play(); run(core, 128 * 900);
   core.stop();
-  const [x] = run(core, 1280);
+  const [x] = run(core, 1408);
   let jump = 0; for (let i = 1; i < x.length; i++) jump = Math.max(jump, Math.abs(x[i] - x[i - 1]));
   expect(jump).toBeLessThan(0.002);
   expect(core.playing).toBe(false);

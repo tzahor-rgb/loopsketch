@@ -7,10 +7,11 @@ import { $, escape, fmt } from './dom';
 
 export interface EditorActions {
   changed(s: Sample): void;
-  assign(s: Sample, track: number): void;
+  addTrack(s: Sample): void;
   remove(s: Sample): void;
   matchProject(bpm: number): void;
-  trackOf(s: Sample): number[];
+  /** Why no track can be added, or empty. */
+  full(): string;
 }
 
 export const origin = (from: 'name' | 'audio', level: Level, manual: boolean) =>
@@ -28,7 +29,7 @@ export class Editor {
   private armed = false;
   private readonly root = document.createElement('dialog');
 
-  constructor(tracks: number, private act: EditorActions) {
+  constructor(private act: EditorActions) {
     this.root.className = 'sheet';
     this.root.innerHTML = `
       <div class="sheet-head"><strong class="title"></strong><button class="close">Done</button></div>
@@ -45,9 +46,7 @@ export class Editor {
           ${keyGrid('Unknown')}
           <p class="note key-note"></p></div>
         <button class="auto">Back to automatic values</button>
-        <div class="field"><div class="label"><span>Use on</span></div>
-          <div class="seg wide">${Array.from({ length: tracks }, (_, i) => `<button data-track="${i}">Track ${i + 1}</button>`).join('')}</div>
-          <button class="match"></button></div>
+        <div class="field"><button class="add">Add as a new track</button><button class="match"></button></div>
         <button class="remove">Delete loop</button>
       </div>`;
     document.body.append(this.root);
@@ -116,8 +115,9 @@ export class Editor {
     $('.key-note', this.root).textContent = !key ? '' : `${keyName(key)}, same notes as ${keyName(relative(key))}`;
 
     $<HTMLButtonElement>('.auto', this.root).disabled = Object.keys(manual).length === 0;
-    const on = this.act.trackOf(s);
-    each('[data-track]', b => on.includes(Number(b.dataset.track)));
+    const full = this.act.full();
+    $<HTMLButtonElement>('.add', this.root).disabled = !!full;
+    $('.add', this.root).textContent = full || 'Add as a new track';
     const match = $<HTMLButtonElement>('.match', this.root);
     const heard = bpmOf(fit.frames, fit.bars, SAMPLE_RATE);
     match.textContent = `Set project to ${fmt(heard)} BPM`;
@@ -160,7 +160,7 @@ export class Editor {
     $('.nokey', r).onclick = () => setKey(null);
 
     $('.auto', r).onclick = () => this.edit(s => { s.manual = {}; });
-    all('[data-track]', b => { this.act.assign(this.sample!, Number(b.dataset.track)); this.draw(); });
+    $('.add', r).onclick = () => { const s = this.sample!; this.close(); this.act.addTrack(s); };
     $('.match', r).onclick = () => { const f = this.fit(); this.act.matchProject(bpmOf(f.frames, f.bars, SAMPLE_RATE)); };
     $('.remove', r).onclick = () => {
       if (!this.armed) { this.armed = true; return this.draw(); }

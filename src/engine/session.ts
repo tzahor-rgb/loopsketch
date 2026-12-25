@@ -2,7 +2,7 @@
 import { loopFrames } from '../lib/bars';
 import { takeRegion, type Fit, type LoopType } from '../lib/loop';
 import { AudioOut, SAMPLE_RATE, stretcher, type PlayerState } from './audio';
-import type { Loop } from './core';
+import type { Loop, Plan } from './core';
 
 export interface Voice {
   sample: string;
@@ -10,9 +10,12 @@ export interface Voice {
   fit: Fit;
   type: LoopType;
   shift: number;
-  volume: number;
-  muted: boolean;
+  /** Linear gain per side. */
+  gain: [number, number];
 }
+
+/** Rendered audio beyond this would risk iOS closing the app. */
+const MAX_RENDERED_BYTES = 500e6;
 
 const keyOf = (v: Voice, bpm: number) => [v.sample, v.fit.bars, v.fit.frames, v.type, v.shift, bpm].join('|');
 
@@ -25,7 +28,9 @@ export class SessionPlayer {
   onState: () => void = () => {};
   onMessage: (text: string) => void = () => {};
 
+  private plan: Plan = { bars: 32, rows: [], loop: null };
   private readonly voices: (Voice | null)[];
+  private rawPreview: AudioBufferSourceNode | null = null;
   private readonly out: AudioOut;
   private readonly sent: string[];
   private readonly ready: ({ key: string; loop: Loop } | null)[];
@@ -65,31 +70,51 @@ export class SessionPlayer {
     this.soon(delay);
   }
 
-  setGain(i: number, volume: number, muted: boolean) {
+  setGain(i: number, gain: [number, number]) {
     const v = this.voices[i];
     if (!v) return;
-    v.volume = volume;
-    v.muted = muted;
+    v.gain = gain;
     this.sendGain(i);
   }
 
+  setPlan(plan: Plan) { this.plan = plan; this.out.send({ type: 'plan', plan }); }
+
+  jump(bar: number) { this.out.send({ type: 'jump', bar }); }
+
+  /** Loops a sound as it is, without the song. Call prepare() from the tap first. */
+  playRaw(channels: Float32Array[]) {
+    this.stopRaw();
+    this.rawPreview = this.out.loopRaw(channels);
+  }
+  stopRaw() { this.rawPreview?.stop(); this.rawPreview = null; }
+
+  /** Gets the audio running. Call directly from a tap. */
+  async prepare() {
+    if (!await this.out.ensure()) return;
+    this.sent.fill('');
+    this.sentBpm = 0;
+    this.voices.forEach((_, i) => this.sendGain(i));
+    this.out.send({ type: 'click', on: this.click });
+    this.out.send({ type: 'plan', plan: this.plan });
+  }
+
   /** Call directly from a tap. */
-  async toggle() {
+  async toggle(bar: number) {
     if (this.starting) return;
     if (this.state.playing && !this.interrupted) return this.out.send({ type: 'stop' });
     const resuming = this.interrupted;
     this.starting = true;
     try {
-      if (await this.out.ensure()) {
-        this.sent.fill('');
-        this.sentBpm = 0;
-        this.voices.forEach((_, i) => this.sendGain(i));
-        this.out.send({ type: 'click', on: this.click });
-      } else if (resuming) return;
+      const at = this.state.bar;
+      await this.prepare();
+      // Still the same player: it simply goes on.
+      if (resuming && this.sentBpm) return;
+      if (resuming) bar = at;
+      this.stopRaw();
       this.onMessage('');
       clearTimeout(this.timer);
       await this.render();
-      this.out.send({ type: 'play' });
+      this.out.send({ type: 'play', bar });
     } catch (err) {
       this.onMessage(`Audio could not start: ${err instanceof Error ? err.message : err}`);
     } finally {
@@ -99,7 +124,7 @@ export class SessionPlayer {
 
   private sendGain(i: number) {
     const v = this.voices[i];
-    if (v) this.out.send({ type: 'gain', track: i, gain: v.muted ? 0 : v.volume ** 2 });
+    if (v) this.out.send({ type: 'gain', track: i, left: v.gain[0], right: v.gain[1] });
   }
 
   private soon(delay: number) {
@@ -123,6 +148,8 @@ export class SessionPlayer {
     try {
       // Always picks the first outdated track again, so edits made meanwhile are never missed.
       for (let i; (i = this.voices.findIndex((_, t) => !this.fresh(t))) >= 0;) {
+        const total = this.voices.reduce((n, v) => n + (v ? loopFrames(v.fit.bars, this.bpm, SAMPLE_RATE) * 4 * v.source.length : 0), 0);
+        if (total > MAX_RENDERED_BYTES) return this.onMessage('These loops are too long to play together on an iPhone. Shorten or remove one.');
         const v = this.voices[i]!;
         const bpm = this.bpm;
         const key = keyOf(v, bpm);

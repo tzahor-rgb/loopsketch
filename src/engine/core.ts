@@ -1,64 +1,92 @@
 import { framesPerBar } from '../lib/bars';
+import { barInRun } from '../lib/song';
+import { Limiter } from './limiter';
 
 export interface Loop {
   channels: Float32Array[];
   bars: number;
 }
-/** `undefined` keeps a track as it is, `null` clears it. */
+/** `undefined` keeps a voice as it is, `null` clears it. */
 export interface Update {
   bpm: number;
   loops: (Loop | null | undefined)[];
 }
+export interface Plan {
+  bars: number;
+  /** Blocks per voice. `null` = always on. */
+  rows: (boolean[] | null)[];
+  /** Bars, end exclusive. */
+  loop: [number, number] | null;
+}
 
-interface OldVoice { loop: Loop; offset: number; gain: number; left: number }
+interface Sounding { loop: Loop; start: number; phase: number; age: number; ending: boolean }
+/** What happens on the coming bar line. */
+interface Next { bar: number; update: Update | null; voices: (Sounding | 'keep' | null)[] }
 
 const HEADROOM = 0.5;
 
 /**
  * Sample-counting playback core. Runs inside the AudioWorklet and in tests.
- * Positions are always derived from an anchor bar, never accumulated, so nothing can drift.
+ * Bar lines are derived from an anchor, never accumulated, so nothing can drift.
+ * Changes (blocks, jumps, loop range, new audio) happen on bar lines. They are settled 3 ms earlier,
+ * so that whatever stops can fade out before the line and never leaks into the next bar.
  */
 export class LoopCore {
   playing = false;
   click = false;
+  /** Bar of the song that is sounding. */
   bar = 0;
+  private plan: Plan = { bars: 128, rows: [], loop: null };
   private frame = 0;
-  private anchorBar = 0;
+  /** Bars played since start, and the anchor of the current tempo. */
+  private count = 0;
+  private anchorCount = 0;
   private anchorFrame = 0;
   private bpm = 120;
-  private loops: (Loop | null)[];
-  private target: number[];
-  private gain: number[];
+  private jumpTo: number | null = null;
   private pending: Update | null = null;
-  private old: OldVoice[] = [];
+  private readonly loops: (Loop | null)[];
+  private readonly voices: (Sounding | null)[];
+  private readonly target: [number, number][];
+  private readonly gain: [number, number][];
+  private next: Next | null = null;
   private env = 0;
   private stopping = false;
+  private readonly limiter: Limiter;
   private readonly fade: number;
+  private readonly rise: number;
   private readonly smooth: number;
 
   constructor(readonly sampleRate: number, readonly tracks: number) {
     this.loops = Array(tracks).fill(null);
-    this.target = Array(tracks).fill(1);
-    this.gain = Array(tracks).fill(1);
-    this.fade = Math.round(sampleRate * 0.005);
+    this.voices = Array(tracks).fill(null);
+    this.target = Array.from({ length: tracks }, () => [1, 1]);
+    this.gain = Array.from({ length: tracks }, () => [1, 1]);
+    this.limiter = new Limiter(sampleRate);
+    this.fade = Math.round(sampleRate * 0.003);
+    this.rise = Math.round(sampleRate * 0.001);
     this.smooth = 1 - Math.exp(-1 / (sampleRate * 0.008));
   }
 
-  /** First frame of a bar on the current tempo grid. */
-  barFrame(bar: number) {
-    return this.anchorFrame + Math.round((bar - this.anchorBar) * framesPerBar(this.bpm, this.sampleRate));
+  /** Constant output delay in frames. */
+  get latency() { return this.limiter.delay; }
+
+  private lineFrame(count: number) {
+    return this.anchorFrame + Math.round((count - this.anchorCount) * framesPerBar(this.bpm, this.sampleRate));
   }
 
   get position() {
-    const start = this.barFrame(this.bar);
-    const beat = Math.floor(((this.frame - start) * 4) / (this.barFrame(this.bar + 1) - start));
-    return { bar: this.bar, beat: Math.max(0, Math.min(3, beat)), swapping: !!this.pending };
+    const start = this.lineFrame(this.count);
+    const beat = Math.floor(((this.frame - start) * 4) / (this.lineFrame(this.count + 1) - start));
+    return { bar: this.bar, beat: Math.max(0, Math.min(3, beat)), swapping: !!(this.pending ?? this.next?.update) };
   }
 
-  setGain(track: number, gain: number) {
-    this.target[track] = gain;
-    if (!this.playing) this.gain[track] = gain;
+  setGain(track: number, left: number, right: number) {
+    this.target[track] = [left, right];
+    if (!this.playing) this.gain[track] = [left, right];
   }
+
+  setPlan(plan: Plan) { this.plan = plan; }
 
   /** While playing, the change lands on the next bar line. */
   update(u: Update) {
@@ -68,42 +96,85 @@ export class LoopCore {
     if (!this.playing) this.applyPending();
   }
 
-  play() {
+  play(bar = 0) {
+    this.count = this.anchorCount = this.anchorFrame = this.frame = 0;
+    if (this.next?.update) this.update(this.next.update);
+    this.next = null;
     this.applyPending();
-    this.bar = this.anchorBar = this.anchorFrame = this.frame = 0;
-    this.old = [];
-    this.gain = [...this.target];
+    this.jumpTo = null;
+    this.voices.fill(null);
+    this.target.forEach((t, i) => { this.gain[i] = [...t]; });
     this.env = 0;
     this.stopping = false;
     this.playing = true;
+    this.settle(Math.max(0, Math.min(this.plan.bars - 1, bar)), 0);
+    this.cross();
   }
 
-  stop() {
-    if (this.playing) this.stopping = true;
-  }
+  /** While playing, moves at the next bar line. */
+  jump(bar: number) { if (this.playing) this.jumpTo = bar; }
 
-  private offset(loop: Loop, frame: number) {
-    const start = this.barFrame(Math.floor(this.bar / loop.bars) * loop.bars);
-    return (frame - start) % loop.channels[0].length;
-  }
+  stop() { if (this.playing) this.stopping = true; }
 
   private applyPending() {
     const p = this.pending;
-    if (!p) return;
     this.pending = null;
-    if (this.playing) {
-      p.loops.forEach((l, i) => {
-        const cur = this.loops[i];
-        if (l === undefined || !cur) return;
-        // Let the outgoing loop ring for 5 ms so the swap cannot click.
-        const prevBar = Math.floor((this.bar - 1) / cur.bars) * cur.bars;
-        this.old.push({ loop: cur, offset: (this.frame - this.barFrame(prevBar)) % cur.channels[0].length, gain: this.gain[i], left: this.fade });
-      });
-    }
+    if (p) this.apply(p);
+  }
+
+  private apply(p: Update) {
     p.loops.forEach((l, i) => { if (l !== undefined) this.loops[i] = l; });
-    this.anchorBar = this.bar;
+    this.anchorCount = this.count;
     this.anchorFrame = this.frame;
     this.bpm = p.bpm;
+  }
+
+  /** Decides what every voice does in the coming bar, `count` bars after the start. */
+  private settle(bar: number, count: number) {
+    const update = this.pending;
+    this.pending = null;
+    const over = bar >= this.plan.bars;
+    const voices = this.voices.map((v, i) => {
+      const loop = update?.loops[i] !== undefined ? update.loops[i] : this.loops[i];
+      const cells = this.plan.rows[i];
+      const run = over || cells === undefined ? -1 : cells === null ? count : barInRun(cells, bar);
+      if (!loop || run < 0) return null;
+      const phase = run % loop.bars;
+      if (v && v.loop === loop && phase === (v.phase + 1) % loop.bars && (!update || update.bpm === this.bpm)) return 'keep' as const;
+      return { loop, phase, start: 0, age: 0, ending: false };
+    });
+    this.voices.forEach((v, i) => { if (v) v.ending = voices[i] !== 'keep'; });
+    this.next = { bar, update, voices };
+  }
+
+  /** Crosses the bar line. */
+  private cross() {
+    const { bar, update, voices } = this.next!;
+    this.next = null;
+    if (update) this.apply(update);
+    if (bar >= this.plan.bars) { this.playing = false; this.voices.fill(null); return; }
+    this.bar = bar;
+    const fpb = framesPerBar(this.bpm, this.sampleRate);
+    voices.forEach((n, i) => {
+      if (n === 'keep') {
+        const v = this.voices[i]!;
+        v.phase = (v.phase + 1) % v.loop.bars;
+        // Each pass starts exactly on its bar line.
+        if (v.phase === 0) v.start = this.frame;
+      } else {
+        if (n) n.start = this.frame - Math.round(n.phase * fpb);
+        this.voices[i] = n;
+      }
+    });
+  }
+
+  private settleNext() {
+    const loop = this.plan.loop;
+    let to = this.bar + 1;
+    if (loop && to === loop[1]) to = loop[0];
+    if (this.jumpTo !== null) to = this.jumpTo;
+    this.jumpTo = null;
+    this.settle(to, this.count + 1);
   }
 
   process(left: Float32Array, right: Float32Array) {
@@ -112,54 +183,45 @@ export class LoopCore {
     const n = left.length;
     let i = 0;
     while (this.playing && i < n) {
-      const next = this.barFrame(this.bar + 1);
-      const count = Math.min(n - i, next - this.frame);
-      this.mix(left, right, i, count);
-      i += count;
-      this.frame += count;
-      if (this.frame === next) {
-        this.bar++;
-        this.applyPending();
-      }
+      const next = this.lineFrame(this.count + 1);
+      const decide = next - this.fade;
+      if (!this.next && this.frame >= decide) this.settleNext();
+      const len = Math.min(n - i, (this.next ? next : decide) - this.frame);
+      this.mix(left, right, i, len, next);
+      i += len;
+      this.frame += len;
+      if (this.frame === next && this.playing) { this.count++; this.cross(); }
     }
+    this.limiter.process(left, right);
   }
 
-  private mix(left: Float32Array, right: Float32Array, at: number, count: number) {
+  private mix(left: Float32Array, right: Float32Array, at: number, len: number, line: number) {
     for (let t = 0; t < this.tracks; t++) {
-      const loop = this.loops[t];
-      if (!loop) { this.gain[t] = this.target[t]; continue; }
-      const l = loop.channels[0];
-      const r = loop.channels[1] ?? l;
-      let o = this.offset(loop, this.frame);
-      let g = this.gain[t];
-      const target = this.target[t];
-      for (let k = at; k < at + count; k++) {
-        g += (target - g) * this.smooth;
-        left[k] += l[o] * g;
-        right[k] += r[o] * g;
-        if (++o === l.length) o = 0;
-      }
-      this.gain[t] = Math.abs(target - g) < 1e-5 ? target : g;
-    }
-
-    for (const v of this.old) {
+      const v = this.voices[t], g = this.gain[t], [tl, tr] = this.target[t];
+      if (!v) { g[0] = tl; g[1] = tr; continue; }
       const l = v.loop.channels[0];
       const r = v.loop.channels[1] ?? l;
-      for (let k = at; k < at + count && v.left > 0; k++, v.left--) {
-        const g = (v.gain * v.left) / this.fade;
-        left[k] += l[v.offset] * g;
-        right[k] += r[v.offset] * g;
-        if (++v.offset === l.length) v.offset = 0;
+      let o = (this.frame - v.start) % l.length;
+      let gl = g[0], gr = g[1];
+      for (let k = at; k < at + len; k++) {
+        gl += (tl - gl) * this.smooth;
+        gr += (tr - gr) * this.smooth;
+        let e = v.age < this.rise ? ++v.age / this.rise : 1;
+        if (v.ending) e *= (line - this.frame - (k - at) - 1) / this.fade;
+        left[k] += l[o] * gl * e;
+        right[k] += r[o] * gr * e;
+        if (++o === l.length) o = 0;
       }
+      g[0] = Math.abs(tl - gl) < 1e-5 ? tl : gl;
+      g[1] = Math.abs(tr - gr) < 1e-5 ? tr : gr;
     }
-    if (this.old.length) this.old = this.old.filter(v => v.left > 0);
 
-    if (this.click) this.mixClick(left, right, at, count);
+    if (this.click) this.mixClick(left, right, at, len);
 
     // 1 ms fade in, 10 ms fade out for play and stop.
     const up = 1 / (this.sampleRate * 0.001);
     const down = 1 / (this.sampleRate * 0.01);
-    for (let k = at; k < at + count; k++) {
+    for (let k = at; k < at + len; k++) {
       this.env = this.stopping ? Math.max(0, this.env - down) : Math.min(1, this.env + up);
       left[k] *= this.env * HEADROOM;
       right[k] *= this.env * HEADROOM;
@@ -167,18 +229,18 @@ export class LoopCore {
     if (this.stopping && this.env === 0) this.playing = false;
   }
 
-  private mixClick(left: Float32Array, right: Float32Array, at: number, count: number) {
-    const start = this.barFrame(this.bar);
+  private mixClick(left: Float32Array, right: Float32Array, at: number, len: number) {
+    const start = this.lineFrame(this.count);
     const beatLen = framesPerBar(this.bpm, this.sampleRate) / 4;
-    const len = Math.round(this.sampleRate * 0.03);
+    const size = Math.round(this.sampleRate * 0.03);
     for (let b = 0; b < 4; b++) {
       const from = start + Math.round(b * beatLen);
       const a = Math.max(this.frame, from);
-      const z = Math.min(this.frame + count, from + len);
+      const z = Math.min(this.frame + len, from + size);
       const w = (2 * Math.PI * (b === 0 ? 1600 : 1000)) / this.sampleRate;
       for (let f = a; f < z; f++) {
         const x = f - from;
-        const s = Math.sin(w * x) * Math.exp((-6 * x) / len) * 0.6;
+        const s = Math.sin(w * x) * Math.exp((-6 * x) / size) * 0.6;
         left[at + f - this.frame] += s;
         right[at + f - this.frame] += s;
       }

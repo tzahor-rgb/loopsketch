@@ -1,13 +1,14 @@
-import { LoopCore, type Update } from './core';
+import { LoopCore, type Plan, type Update } from './core';
 
 declare const sampleRate: number;
 declare class AudioWorkletProcessor { readonly port: MessagePort }
 declare function registerProcessor(name: string, ctor: unknown): void;
 
 export type ToPlayer =
-  | { type: 'play' } | { type: 'stop' }
+  | { type: 'play'; bar: number } | { type: 'jump'; bar: number } | { type: 'stop' }
   | { type: 'update'; update: Update }
-  | { type: 'gain'; track: number; gain: number }
+  | { type: 'plan'; plan: Plan }
+  | { type: 'gain'; track: number; left: number; right: number }
   | { type: 'click'; on: boolean };
 
 class Player extends AudioWorkletProcessor {
@@ -18,17 +19,21 @@ class Player extends AudioWorkletProcessor {
     this.core = new LoopCore(sampleRate, options.processorOptions.tracks);
     this.port.onmessage = (e: MessageEvent<ToPlayer>) => {
       const m = e.data;
-      if (m.type === 'play') this.core.play();
-      else if (m.type === 'stop') this.core.stop();
-      else if (m.type === 'update') this.core.update(m.update);
-      else if (m.type === 'gain') this.core.setGain(m.track, m.gain);
-      else this.core.click = m.on;
+      switch (m.type) {
+        case 'play': this.core.play(m.bar); break;
+        case 'jump': this.core.jump(m.bar); break;
+        case 'stop': this.core.stop(); break;
+        case 'update': this.core.update(m.update); break;
+        case 'plan': this.core.setPlan(m.plan); break;
+        case 'gain': this.core.setGain(m.track, m.left, m.right); break;
+        case 'click': this.core.click = m.on; break;
+      }
     };
   }
   process(_in: unknown, outputs: Float32Array[][]) {
     const [l, r] = outputs[0];
     this.core.process(l, r ?? l);
-    if (++this.count % 16 === 0) this.port.postMessage({ playing: this.core.playing, ...this.core.position });
+    if (++this.count % 12 === 0) this.port.postMessage({ playing: this.core.playing, ...this.core.position });
     return true;
   }
 }

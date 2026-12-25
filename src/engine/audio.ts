@@ -56,6 +56,19 @@ export class AudioOut {
     return true;
   }
 
+  loopRaw(channels: Float32Array[]): AudioBufferSourceNode | null {
+    if (!this.ctx) return null;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.ctx.createBuffer(channels.length, channels[0].length, SAMPLE_RATE);
+    channels.forEach((c, i) => src.buffer!.copyToChannel(c as Float32Array<ArrayBuffer>, i));
+    src.loop = true;
+    // Same level as a track at full volume.
+    const gain = new GainNode(this.ctx, { gain: 0.5 });
+    src.connect(gain).connect(this.ctx.destination);
+    src.start();
+    return src;
+  }
+
   async resume() {
     await this.ctx?.resume().catch(() => {});
   }
