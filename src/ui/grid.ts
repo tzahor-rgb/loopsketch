@@ -12,7 +12,6 @@ export interface GridView {
   range: Range | null;
   loop: { on: boolean; from: number; to: number };
   start: number;
-  canAdd: boolean;
 }
 export interface GridActions {
   /** One continuous stroke: begin, cells, end. */
@@ -22,7 +21,6 @@ export interface GridActions {
   select(r: Range): void;
   openTrack(i: number): void;
   mute(i: number): void;
-  addTrack(): void;
   section(i: number): void;
   jump(block: number): void;
   loopRange(from: number, to: number): void;
@@ -37,8 +35,7 @@ export class Grid {
     root.innerHTML = `
       <div class="top"><div class="corner"></div><div class="lane"><div class="names"></div><div class="ruler"></div></div></div>
       <div class="rows"><div class="heads"></div><div class="cells"></div><div class="playhead" hidden></div></div>
-      <button class="add">+ Add track</button>`;
-    $('.add', root).onclick = () => this.act.addTrack();
+      <p class="blank" hidden>No tracks yet. Open Loops, tap a loop, then "Add as a new track".</p>`;
     this.bindCells($('.cells', root));
     this.bindRuler($('.ruler', root));
     $('.names', root).onclick = e => {
@@ -61,13 +58,12 @@ export class Grid {
     const cells = $('.cells', this.root), heads = $('.heads', this.root), ruler = $('.ruler', this.root);
 
     // Elements are rebuilt only when the layout changes, so a finger that is down keeps its target.
-    $('.add', this.root).hidden = !v.canAdd;
+    $('.blank', this.root).hidden = n > 0;
     const signature = String(n);
     if (signature !== this.signature) {
       this.signature = signature;
       cells.innerHTML = v.tracks.map((_, y) => shown.map((_, x) => `<i data-y="${y}" data-x="${x}"></i>`).join('')).join('');
-      heads.innerHTML = v.tracks.map((_, y) => `<div class="head t${y % 8}"><button class="open" data-open="${y}"><span></span></button><button class="m" data-mute="${y}" aria-label="Mute">M</button></div>`).join('')
-        + (v.canAdd ? '<button class="add">+ Add track</button>' : '');
+      heads.innerHTML = v.tracks.map((_, y) => `<div class="head t${y % 8}"><button class="open" data-open="${y}"><span></span></button><button class="m" data-mute="${y}" aria-label="Mute">M</button></div>`).join('');
       ruler.innerHTML = shown.map(() => '<i></i>').join('');
     }
     v.tracks.forEach((t, y) => {

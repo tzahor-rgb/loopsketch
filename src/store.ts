@@ -7,6 +7,8 @@ import type { Section } from './lib/song';
 export interface Sample {
   id: string;
   name: string;
+  /** File name at import, kept when the loop is renamed. */
+  file?: string;
   added: number;
   bytes: number;
   /** Decoded length at the app's sample rate, after encoder silence is removed. */

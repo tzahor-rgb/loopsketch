@@ -52,12 +52,18 @@ let range: S.Range | null = null;
 let extending = false;
 let clip: boolean[][] | null = null;
 let undo: S.Song[] = [];
-/** What a tap in the library does: nothing special, add a track, or replace the loop of a track. */
-let picking: 'add' | Track | null = null;
-let importing = '';
+/** Track whose loop is being replaced from the library. */
+let picking: Track | null = null;
+/** Latched library tool: every tap on a loop does this until it is switched off. */
+let latch: 'delete' | 'rename' | null = null;
+/** Loop that will be deleted by the next tap on it. */
+let armed: string | null = null;
+let importing: { text: string; stop: boolean } | null = null;
 let preview: { id: string; synced: boolean } | null = null;
 
 /* ---------- Layout ---------- */
+
+const icon = (paths: string) => `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 
 $('#app').innerHTML = `
   <header><button id="tempo"></button><button id="key"></button><button id="length"></button><button id="view"></button></header>
@@ -71,12 +77,19 @@ $('#app').innerHTML = `
     </div>
   </main>
   <main id="library">
-    <button id="import">Import loops</button>
+    <div class="seg wide" id="library-tools">
+      <button id="import" aria-label="Import files">${icon('<path d="M9 18V6l9-2v7"/><circle cx="6.5" cy="18" r="2.5"/><path d="M18 15v6M15 18h6"/>')}</button>
+      <button id="import-folder" aria-label="Import a folder">${icon('<path d="M3 18V6a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM12 10.500v5M9.5 13h5"/>')}</button>
+      <button data-latch="delete" aria-label="Delete loops">${icon('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>')}</button>
+      <button data-latch="rename" aria-label="Rename loops">${icon('<path d="M4 20l1-4L16.5 4.500a2 2 0 0 1 3 3L8 19zM14.5 6.500l3 3"/>')}</button>
+    </div>
+    <button id="stop-import" hidden></button>
     <p id="picking"></p>
     <div id="list"></div>
     <p id="storage"></p>
     <footer>Stage 4 test · v${__APP_VERSION__}</footer>
     <input id="files" type="file" multiple accept="audio/*,.wav,.wave,.aif,.aiff,.aifc,.mp3" hidden>
+    <input id="folder" type="file" webkitdirectory multiple hidden>
   </main>
   <nav>
     <button id="click">Click</button>
@@ -85,7 +98,7 @@ $('#app').innerHTML = `
   </nav>`;
 
 const el = {
-  files: $<HTMLInputElement>('#files'), play: $('#play'), click: $('#click'), message: $('#message'), list: $('#list'),
+  files: $<HTMLInputElement>('#files'), folder: $<HTMLInputElement>('#folder'), play: $('#play'), click: $('#click'), message: $('#message'), list: $('#list'),
   pages: $('#pages'), bar: $('#pos b'), beats: [...document.querySelectorAll<HTMLElement>('.beats i')],
 };
 const say = (text: string) => { el.message.textContent = text; };
@@ -143,7 +156,7 @@ function draw() {
       busy: player.rendering[t.slot], warn: ['unknown-key', 'unsure-key'].includes(pitchOf(t).reason) && !!projectKey,
     })),
     loopBars: tracks.map(t => fitOf(t.sample).bars),
-    page, mode, range, loop, start: Math.floor(startBar / S.BLOCK_BARS), canAdd: tracks.length < MAX_TRACKS,
+    page, mode, range, loop, start: Math.floor(startBar / S.BLOCK_BARS),
   });
   document.querySelectorAll<HTMLElement>('[data-mode]').forEach(b => { if (b.closest('.tools')) b.classList.toggle('on', b.dataset.mode === mode); });
   $('#loop').classList.toggle('on', loop.on);
@@ -156,16 +169,22 @@ function draw() {
 }
 
 function drawLibrary() {
-  $('#import').textContent = importing || 'Import loops';
-  ($('#import') as HTMLButtonElement).disabled = !!importing;
-  $('#picking').textContent = picking === null ? '' : picking === 'add' ? 'Choose a loop for the new track' : `Choose a loop to replace "${picking.sample.name}"`;
+  document.querySelectorAll<HTMLButtonElement>('#library-tools button').forEach(b => {
+    b.disabled = !!importing;
+    b.classList.toggle('on', !!b.dataset.latch && b.dataset.latch === latch);
+    if (b.dataset.latch) b.setAttribute('aria-pressed', String(b.dataset.latch === latch));
+  });
+  $('#stop-import').hidden = !importing;
+  $('#stop-import').textContent = importing ? `${importing.text} Tap to stop` : '';
+  $('#picking').textContent = latch === 'delete' ? 'Tap the loop you want to delete' : latch === 'rename' ? 'Tap the loop you want to rename'
+    : picking ? `Choose a loop to replace "${picking.sample.name}"` : '';
   el.list.innerHTML = library.map(s => {
     const n = tracks.filter(t => t.sample.id === s.id).length;
     const on = preview?.id === s.id;
     return `<div class="item"><button class="hear${on ? ' on' : ''}" data-hear="${s.id}" aria-label="${on ? 'Stop preview' : 'Preview'}">${on ? '■' : '▶\uFE0E'}</button>
-      <button class="loop" data-id="${s.id}"><b>${escape(s.name)}</b>
-      <span class="${bpmDoubt(s) || keyDoubt(s) ? 'warn' : ''}">${escape(summary(s))}</span>${n ? `<small>${n > 1 ? `${n}× ` : ''}in use</small>` : ''}</button></div>`;
-  }).join('') || '<p class="blank">No loops yet. Import WAV, AIFF or MP3 files from the Files app.</p>';
+      <button class="loop${armed === s.id ? ' danger' : ''}" data-id="${s.id}"><b>${escape(s.name)}</b>
+      <span class="${bpmDoubt(s) || keyDoubt(s) ? 'warn' : ''}">${armed === s.id ? `Tap again to delete${n ? ` it and its ${n > 1 ? `${n} tracks` : 'track'}` : ''}` : escape(summary(s))}</span>${n && armed !== s.id ? `<small>${n > 1 ? `${n}× ` : ''}in use</small>` : ''}</button></div>`;
+  }).join('') || '<p class="blank">No loops yet. Use the first two buttons to import files or a whole folder.</p>';
   const mb = library.reduce((n, s) => n + s.bytes, 0) / 1e6;
   $('#storage').textContent = `${library.length} ${library.length === 1 ? 'loop' : 'loops'}, ${mb.toFixed(1)} MB on this device. `
     + (isProtected ? 'Storage is protected from automatic clearing.' : 'The browser may clear this storage if space runs low, so keep your original files.');
@@ -286,7 +305,6 @@ const grid = new Grid($('#grid'), {
   },
   openTrack: i => panel.show(i),
   mute(i) { tracks[i].muted = !tracks[i].muted; pushGains(); saveSession(); draw(); },
-  addTrack: () => { say(''); go('library', 'add'); },
   section: i => sectionSheet.show(i),
   jump: block => goTo(block * S.BLOCK_BARS),
   loopRange: setLoop,
@@ -434,6 +452,40 @@ $('.go', barSheet.body).onclick = () => {
   if (n > 0) { goTo(n - 1); page = Math.floor(startBar / 32); draw(); }
 };
 
+function deleteLoop(s: Sample) {
+  if (preview?.id === s.id) stopPreview();
+  library = library.filter(x => x !== s);
+  if (keyFrom === s.id) keyFrom = null;
+  tracks.filter(t => t.sample.id === s.id).forEach(removeTrack);
+  store.remove(s.id).catch(failed('Could not delete'));
+  writeSession();
+  draw();
+  drawLibrary();
+}
+
+const renameSheet = new Sheet('<input class="name-in" maxlength="80" autocomplete="off" autocorrect="off" aria-label="Loop name"><button class="save">Save name</button><p class="note"></p>');
+renameSheet.title = 'Rename loop';
+const renameInput = $<HTMLInputElement>('.name-in', renameSheet.body);
+let renaming: Sample | null = null;
+renameInput.onkeydown = e => { if (e.key === 'Enter') $('.save', renameSheet.body).click(); };
+$('.save', renameSheet.body).onclick = () => {
+  const s = renaming, name = renameInput.value.trim();
+  renameSheet.close();
+  if (!s || !name || name === s.name) return;
+  s.file ??= s.name;
+  s.name = name;
+  store.save(s).catch(failed('Could not save'));
+  draw();
+  drawLibrary();
+};
+function renameLoop(s: Sample) {
+  renaming = s;
+  renameInput.value = s.name;
+  $('.note', renameSheet.body).textContent = `File: ${s.file ?? s.name}. The name also changes on its tracks. BPM and key stay as they are.`;
+  renameSheet.open();
+  renameInput.focus();
+}
+
 const editor = new Editor({
   changed(s) {
     store.save(s).catch(failed('Could not save'));
@@ -443,17 +495,8 @@ const editor = new Editor({
     drawLibrary();
   },
   full: () => (tracks.length >= MAX_TRACKS ? 'All 8 tracks are in use' : ''),
-  addTrack: s => void addTrack(s).then(() => { panel.close(); go('grid'); }),
-  remove(s) {
-    if (preview?.id === s.id) stopPreview();
-    library = library.filter(x => x !== s);
-    if (keyFrom === s.id) keyFrom = null;
-    tracks.filter(t => t.sample.id === s.id).forEach(removeTrack);
-    store.remove(s.id).catch(failed('Could not delete'));
-    writeSession();
-    draw();
-    drawLibrary();
-  },
+  addTrack: s => { say(''); void addTrack(s).then(() => { panel.close(); go('grid'); }); },
+  remove: deleteLoop,
   matchProject: setBpm,
 });
 
@@ -503,14 +546,22 @@ async function togglePreview(s: Sample) {
   }
 }
 
+/** Folders hold all kinds of files, so only audio is taken, in name order. */
+function importFolder(all: File[]) {
+  const audio = all.filter(f => /\.(wav|wave|aiff?|aifc|mp3)$/i.test(f.name) && !f.name.startsWith('.'))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  if (audio.length) void importFiles(audio); else say('No WAV, AIFF or MP3 files in that folder.');
+}
+
 async function importFiles(files: File[]) {
   const problems: string[] = [];
   let added = 0;
   say('');
   for (const [n, file] of files.entries()) {
-    importing = `Importing ${n + 1} of ${files.length}…`;
-    drawLibrary();
-    if (library.some(s => s.name === file.name && s.bytes === file.size)) { problems.push(`${file.name}: already imported.`); continue; }
+    if (importing?.stop) break;
+    importing = { text: `Importing ${n + 1} of ${files.length}.`, stop: false };
+    if (n % 10 === 0) drawLibrary(); else $('#stop-import').textContent = `${importing.text} Tap to stop`;
+    if (library.some(s => (s.file ?? s.name) === file.name && s.bytes === file.size)) { problems.push(`${file.name}: already imported.`); continue; }
     try {
       const data = await file.arrayBuffer();
       let audio: Float32Array[];
@@ -527,9 +578,11 @@ async function importFiles(files: File[]) {
       problems.push(`${file.name}: ${(err as DOMException)?.name === 'QuotaExceededError' ? 'not enough storage space.' : err instanceof Error ? err.message : err}`);
     }
   }
-  importing = '';
+  const stopped = importing?.stop;
+  importing = null;
   if (added) isProtected = await protect(true);
-  say([added ? `Imported ${added} ${added === 1 ? 'loop' : 'loops'}.` : '', ...problems].filter(Boolean).join('\n'));
+  const more = problems.length - 8;
+  say([`${stopped ? 'Stopped. ' : ''}Imported ${added} ${added === 1 ? 'loop' : 'loops'}.`, ...problems.slice(0, 8), more > 0 ? `And ${more} more files were skipped.` : ''].filter(Boolean).join('\n'));
   $('#library').scrollTop = 0;
   drawLibrary();
 }
@@ -540,6 +593,7 @@ function go(to: typeof view, pick: typeof picking = null) {
   if (to === 'grid') stopPreview();
   view = to;
   picking = pick;
+  latch = armed = null;
   if (to === 'library') $('#library').scrollTop = 0;
   draw();
   drawLibrary();
@@ -575,16 +629,33 @@ $('#loop').onclick = () => {
 $('#undo').onclick = () => { const s = undo.pop(); if (s) putSong(s); };
 
 $('#import').onclick = () => el.files.click();
+$('#import-folder').onclick = () => el.folder.click();
+$('#stop-import').onclick = () => { if (importing) importing.stop = true; };
+document.querySelectorAll<HTMLElement>('[data-latch]').forEach(b => {
+  b.onclick = () => {
+    latch = latch === b.dataset.latch ? null : b.dataset.latch as typeof latch;
+    armed = null;
+    picking = null;
+    say('');
+    drawLibrary();
+  };
+});
+el.folder.onchange = () => { const list = [...(el.folder.files ?? [])]; el.folder.value = ''; importFolder(list); };
 el.files.onchange = () => { const list = [...(el.files.files ?? [])]; el.files.value = ''; if (list.length) void importFiles(list); };
 el.list.onclick = async e => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('button');
   const s = library.find(x => x.id === (b?.dataset.hear ?? b?.dataset.id));
   if (!s) return;
   if (b!.dataset.hear) return void togglePreview(s);
+  if (latch === 'rename') return renameLoop(s);
+  if (latch === 'delete') {
+    if (armed === s.id) { armed = null; deleteLoop(s); } else { armed = s.id; drawLibrary(); }
+    return;
+  }
   if (picking === null) return editor.show(s);
   const target = picking;
   picking = null;
-  await (target === 'add' ? addTrack(s) : replaceLoop(target, s));
+  await replaceLoop(target, s);
   go('grid');
 };
 player.onChange = draw;

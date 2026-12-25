@@ -34,6 +34,7 @@ export class Editor {
     this.root.innerHTML = `
       <div class="sheet-head"><strong class="title"></strong><button class="close">Done</button></div>
       <div class="sheet-body">
+        <button class="add">Add as a new track</button>
         <div class="field"><div class="label"><span>Type</span><em class="type-src"></em></div>
           <div class="seg wide"><button data-type="tonal">Tonal</button><button data-type="drums">Drums</button></div></div>
         <div class="field"><div class="label"><span>Original BPM</span><em class="bpm-src"></em></div>
@@ -46,7 +47,7 @@ export class Editor {
           ${keyGrid('Unknown')}
           <p class="note key-note"></p></div>
         <button class="auto">Back to automatic values</button>
-        <div class="field"><button class="add">Add as a new track</button><button class="match"></button></div>
+        <button class="match"></button>
         <button class="remove">Delete loop</button>
       </div>`;
     document.body.append(this.root);
