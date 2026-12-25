@@ -12,7 +12,7 @@ function setup(bpm: number, gater: Partial<GaterSettings>) {
   const core = new LoopCore(sr, 1);
   core.setPlan({ bars: 128, rows: [null], loop: null });
   core.update({ bpm, loops: [{ channels: [new Float32Array(loopFrames(1, bpm, sr)).fill(0.8)], bars: 1 }] });
-  const set = (g: Partial<GaterSettings>) => { gater = { ...gater, ...g }; core.setFx(0, { gater: { ...freshFx().gater, on: true, swing: 0.5, attack: 1, release: 1, depth: 1, ...gater } }); };
+  const set = (g: Partial<GaterSettings>) => { gater = { ...gater, ...g }; core.setFx(0, { ...freshFx(), gater: { ...freshFx().gater, on: true, swing: 0.5, attack: 1, release: 1, depth: 1, ...gater } }); };
   set({});
   core.play();
   const run = (frames: number) => {

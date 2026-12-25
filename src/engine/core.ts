@@ -1,7 +1,7 @@
 import { framesPerBar } from '../lib/bars';
 import { barInRun } from '../lib/song';
 import type { Fx } from '../lib/fx';
-import { Gater } from './fx/gater';
+import { FxChain } from './fx/chain';
 import { Limiter } from './limiter';
 
 export interface Loop {
@@ -54,7 +54,9 @@ export class LoopCore {
   private next: Next | null = null;
   private env = 0;
   private stopping = false;
-  private readonly gaters: Gater[];
+  /** After the last bar only echoes and reverb are left, and `playing` is already false. */
+  private ringing = false;
+  private readonly chains: FxChain[];
   private busL = new Float32Array(128);
   private busR = new Float32Array(128);
   private readonly limiter: Limiter;
@@ -67,7 +69,7 @@ export class LoopCore {
     this.voices = Array(tracks).fill(null);
     this.target = Array.from({ length: tracks }, () => [1, 1]);
     this.gain = Array.from({ length: tracks }, () => [1, 1]);
-    this.gaters = Array.from({ length: tracks }, () => new Gater(sampleRate));
+    this.chains = Array.from({ length: tracks }, () => new FxChain(sampleRate));
     this.limiter = new Limiter(sampleRate);
     this.fade = Math.round(sampleRate * 0.003);
     this.rise = Math.round(sampleRate * 0.001);
@@ -89,12 +91,12 @@ export class LoopCore {
 
   setGain(track: number, left: number, right: number) {
     this.target[track] = [left, right];
-    if (!this.playing) this.gain[track] = [left, right];
+    if (!this.playing && !this.ringing) this.gain[track] = [left, right];
   }
 
   setPlan(plan: Plan) { this.plan = plan; }
 
-  setFx(track: number, fx: Fx) { this.gaters[track].set(fx.gater); }
+  setFx(track: number, fx: Fx) { this.chains[track].set(fx); }
 
   /** While playing, the change lands on the next bar line. */
   update(u: Update) {
@@ -111,9 +113,13 @@ export class LoopCore {
     this.applyPending();
     this.jumpTo = null;
     this.voices.fill(null);
-    this.target.forEach((t, i) => { this.gain[i] = [...t]; });
-    this.gaters.forEach(g => g.reset());
-    this.env = 0;
+    // Tails of the previous run carry on under the new start.
+    if (!this.ringing) {
+      this.target.forEach((t, i) => { this.gain[i] = [...t]; });
+      this.chains.forEach(c => c.reset());
+      this.env = 0;
+    }
+    this.ringing = false;
     this.stopping = false;
     this.playing = true;
     this.settle(Math.max(0, Math.min(this.plan.bars - 1, bar)), 0);
@@ -161,7 +167,7 @@ export class LoopCore {
     const { bar, update, voices } = this.next!;
     this.next = null;
     if (update) this.apply(update);
-    if (bar >= this.plan.bars) { this.playing = false; this.voices.fill(null); return; }
+    if (bar >= this.plan.bars) { this.playing = false; this.ringing = !this.stopping; this.voices.fill(null); this.bar = bar; return; }
     this.bar = bar;
     const fpb = framesPerBar(this.bpm, this.sampleRate);
     voices.forEach((n, i) => {
@@ -201,6 +207,15 @@ export class LoopCore {
       this.frame += len;
       if (this.frame === next && this.playing) { this.count++; this.cross(); }
     }
+    while (this.ringing && i < n) {
+      const next = this.lineFrame(this.count + 1);
+      const len = Math.min(n - i, next - this.frame);
+      this.mix(left, right, i, len, next);
+      i += len;
+      this.frame += len;
+      if (this.frame === next) { this.count++; this.bar++; }
+      if (this.chains.every(c => c.asleep)) this.ringing = false;
+    }
     this.limiter.process(left, right);
   }
 
@@ -208,22 +223,28 @@ export class LoopCore {
     if (this.busL.length < len) { this.busL = new Float32Array(len); this.busR = new Float32Array(len); }
     const busL = this.busL, busR = this.busR;
     const barStart = this.lineFrame(this.count);
-    const pos = { bar: this.bar, frame: this.frame - barStart, barFrames: line - barStart };
+    const pos = { bar: this.bar, frame: this.frame - barStart, barFrames: line - barStart, exactBar: framesPerBar(this.bpm, this.sampleRate) };
     for (let t = 0; t < this.tracks; t++) {
       const v = this.voices[t], g = this.gain[t], [tl, tr] = this.target[t];
-      if (!v) { g[0] = tl; g[1] = tr; continue; }
-      const l = v.loop.channels[0];
-      const r = v.loop.channels[1] ?? l;
-      let o = (this.frame - v.start) % l.length;
-      for (let k = 0; k < len; k++) {
-        let e = v.age < this.rise ? ++v.age / this.rise : 1;
-        if (v.ending) e *= (line - this.frame - k - 1) / this.fade;
-        busL[k] = l[o] * e;
-        busR[k] = r[o] * e;
-        if (++o === l.length) o = 0;
+      const chain = this.chains[t];
+      if (v) {
+        const l = v.loop.channels[0];
+        const r = v.loop.channels[1] ?? l;
+        let o = (this.frame - v.start) % l.length;
+        for (let k = 0; k < len; k++) {
+          let e = v.age < this.rise ? ++v.age / this.rise : 1;
+          if (v.ending) e *= (line - this.frame - k - 1) / this.fade;
+          busL[k] = l[o] * e;
+          busR[k] = r[o] * e;
+          if (++o === l.length) o = 0;
+        }
+      } else {
+        if (chain.asleep) { g[0] = tl; g[1] = tr; continue; }
+        busL.fill(0, 0, len);
+        busR.fill(0, 0, len);
       }
       // Effects come before volume, pan and mute.
-      if (this.gaters[t].active) this.gaters[t].process(busL, busR, len, pos);
+      chain.process(busL, busR, len, pos, !!v);
       let gl = g[0], gr = g[1];
       for (let k = 0; k < len; k++) {
         gl += (tl - gl) * this.smooth;
@@ -235,7 +256,7 @@ export class LoopCore {
       g[1] = Math.abs(tr - gr) < 1e-5 ? tr : gr;
     }
 
-    if (this.click) this.mixClick(left, right, at, len);
+    if (this.click && this.playing) this.mixClick(left, right, at, len);
 
     // 1 ms fade in, 10 ms fade out for play and stop.
     const up = 1 / (this.sampleRate * 0.001);

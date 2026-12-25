@@ -1,12 +1,5 @@
+import type { SongPos } from './common';
 import { GATE_RATES, isTriplet, stepCount, type GaterSettings } from '../../lib/fx';
-
-/** Where in the song a piece of audio lies. */
-export interface SongPos {
-  bar: number;
-  /** Frame within the bar, and the bar's length. */
-  frame: number;
-  barFrames: number;
-}
 
 /** First frame of a step within its bar. Every second step moves with the swing. */
 export function stepStart(k: number, perBar: number, swing: number, barFrames: number) {

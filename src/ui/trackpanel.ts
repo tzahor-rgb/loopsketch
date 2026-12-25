@@ -1,3 +1,4 @@
+import type { FxId } from '../lib/fx';
 import { keyName, type Key } from '../lib/keys';
 import { MAX_SHIFT, type PitchState } from '../lib/keysync';
 import { $, escape } from './dom';
@@ -6,7 +7,7 @@ import { Sheet } from './sheet';
 export interface TrackInfo {
   name: string; summary: string;
   volume: number; pan: number; muted: boolean; solo: boolean;
-  effects: { id: 'gater'; name: string; on: boolean; text: string }[];
+  effects: { id: FxId; name: string; on: boolean; text: string }[];
   key: Key | null; drums: boolean; pitch: PitchState; last: number | null;
 }
 export interface TrackActions {
@@ -18,8 +19,8 @@ export interface TrackActions {
   lock(i: number): void;
   shift(i: number, by: number): void;
   setShift(i: number, to: number): void;
-  effect(i: number, id: 'gater'): void;
-  toggleEffect(i: number, id: 'gater'): void;
+  effect(i: number, id: FxId): void;
+  toggleEffect(i: number, id: FxId): void;
   edit(i: number): void;
   replace(i: number): void;
   fill(i: number, on: boolean): void;
@@ -64,8 +65,8 @@ export class TrackPanel {
     on('.last', () => this.act.setShift(this.track, this.act.info(this.track)?.last ?? 0));
     $('.effects', r).onclick = e => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('button');
-      if (b?.dataset.fx) this.act.effect(this.track, b.dataset.fx as 'gater');
-      if (b?.dataset.power) { this.act.toggleEffect(this.track, b.dataset.power as 'gater'); this.draw(); }
+      if (b?.dataset.fx) this.act.effect(this.track, b.dataset.fx as FxId);
+      if (b?.dataset.power) { this.act.toggleEffect(this.track, b.dataset.power as FxId); this.draw(); }
     };
     $('.edit', r).onclick = () => this.act.edit(this.track);
     $('.replace', r).onclick = () => { this.close(); this.act.replace(this.track); };

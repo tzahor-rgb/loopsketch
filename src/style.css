@@ -132,3 +132,4 @@ nav { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 8px; align-items
 .steps i { height: 56px; border-radius: 8px; background: #22262b; border: 1px solid var(--line); }
 .steps i.beat { border-bottom: 3px solid #7b8590; }
 .steps i.on { background: var(--accent); }
+button.wide { width: 100%; min-height: 52px; margin: 14px 0 4px; }

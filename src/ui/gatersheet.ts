@@ -18,6 +18,7 @@ export class GaterSheet {
     <button class="power big"></button>
     <div class="field"><div class="label"><span>Presets</span></div><div class="chips presets">${GATE_PRESETS.map((p, i) => `<button data-preset="${i}">${p.name}</button>`).join('')}</div></div>
     <div class="field"><div class="label"><span>Steps</span><em class="span"></em></div><div class="steps">${Array.from({ length: 16 }, (_, i) => `<i data-step="${i}"></i>`).join('')}</div></div>
+    <button class="last wide"></button>
     <div class="field"><div class="label"><span>Rate</span></div><div class="chips">${Object.keys(GATE_RATES).map(r => `<button data-rate="${r}">${r}</button>`).join('')}</div></div>
     ${(Object.keys(KNOBS) as Knob[]).map(k => `<div class="field knob-${k}"><div class="label"><span>${KNOBS[k].name}</span><em></em></div>
       <input data-knob="${k}" type="range" min="${KNOBS[k].min}" max="${KNOBS[k].max}" step="${KNOBS[k].step}" aria-label="${KNOBS[k].name}"></div>`).join('')}`);
@@ -26,6 +27,7 @@ export class GaterSheet {
     const r = this.sheet.body;
     const edit = (f: () => void) => { f(); this.draw(); this.changed(); };
     $('.power', r).onclick = () => edit(() => { this.s.on = !this.s.on; });
+    $('.last', r).onclick = () => edit(() => { this.s.last = !this.s.last; });
     r.querySelectorAll<HTMLElement>('[data-preset]').forEach(b => {
       // Picking a preset means wanting to hear it.
       b.onclick = () => edit(() => Object.assign(this.s, structuredClone(GATE_PRESETS[Number(b.dataset.preset)].settings), { on: true }));
@@ -60,6 +62,10 @@ export class GaterSheet {
     const power = $('.power', r);
     power.textContent = s.on ? 'Gater is on' : 'Gater is off';
     power.classList.toggle('on', s.on);
+    const last = $('.last', r);
+    last.textContent = s.last ? 'Gate comes last: chops echoes and reverb' : 'Gate comes first: echoes and reverb ring on';
+    last.classList.toggle('on', !!s.last);
+    last.setAttribute('aria-pressed', String(!!s.last));
     r.querySelectorAll<HTMLElement>('[data-preset]').forEach((b, i) => b.classList.toggle('on', sameGate(GATE_PRESETS[i].settings, s)));
     r.querySelectorAll<HTMLElement>('[data-rate]').forEach(b => b.classList.toggle('on', b.dataset.rate === s.rate));
     $('.steps', r).style.gridTemplateColumns = `repeat(${n / 2}, 1fr)`;

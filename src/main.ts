@@ -4,7 +4,7 @@ import { SessionPlayer } from './engine/session';
 import { bpmOf, clampBpm, projectBpm } from './lib/bars';
 import { demoChords, demoDrums } from './lib/demo';
 import { keyName, sameKey, type Key } from './lib/keys';
-import { freshFx, GATE_PRESETS, sameGate, type Fx } from './lib/fx';
+import { freshFx, readFx, type Fx } from './lib/fx';
 import { clampShift, freshPitch, pitchState, toggleLock, type Pitch } from './lib/keysync';
 import { fitLoop, takeRegion } from './lib/loop';
 import * as S from './lib/song';
@@ -12,6 +12,7 @@ import { protect, store, type Sample } from './store';
 import { $, escape, fmt } from './ui/dom';
 import { Editor } from './ui/editor';
 import { Grid } from './ui/grid';
+import { effectText, EffectSheet } from './ui/effectsheet';
 import { GaterSheet } from './ui/gatersheet';
 import { KeySheet } from './ui/keysheet';
 import { SectionSheet } from './ui/sectionsheet';
@@ -414,6 +415,7 @@ async function addFromLibrary(s: Sample) {
 function removeTrack(t: Track) {
   tracks = tracks.filter(x => x !== t);
   player.setVoice(t.slot, null);
+  player.setFx(t.slot, freshFx()); // fades out its tails
   undo = [];
   range = null;
   pushGains();
@@ -435,13 +437,14 @@ function pushFx(t: Track) {
   panel.draw();
 }
 const gaterSheet = new GaterSheet();
+const effectSheet = new EffectSheet();
 
 const panel = new TrackPanel({
   info(i) {
     const t = tracks[i];
     return t ? {
       name: t.sample.name, summary: `${summary(t.sample)} · ${speed(t.sample)}`, volume: t.volume, pan: t.pan, muted: t.muted, solo: t.solo,
-      effects: [{ id: 'gater', name: 'Trance gater', on: t.fx.gater.on, text: `${GATE_PRESETS.find(p => sameGate(p.settings, t.fx.gater))?.name ?? 'Custom'}, ${t.fx.gater.rate}` }],
+      effects: effectText(t.fx),
       key: keyOf(t.sample), drums: typeOf(t.sample) === 'drums', pitch: pitchOf(t), last: t.pitch.last,
     } : null;
   },
@@ -452,7 +455,10 @@ const panel = new TrackPanel({
   lock: i => setPitch(i, t => toggleLock(t.pitch, pitchOf(t))),
   shift: (i, by) => setPitch(i, t => ({ ...t.pitch, manual: clampShift(t.pitch.manual + by) })),
   setShift: (i, to) => setPitch(i, t => ({ ...t.pitch, manual: clampShift(to) })),
-  effect: i => gaterSheet.show(tracks[i].sample.name, tracks[i].fx.gater, () => tracks[i] && pushFx(tracks[i])),
+  effect(i, id) {
+    const t = tracks[i], changed = () => pushFx(t);
+    if (id === 'gater') gaterSheet.show(t.sample.name, t.fx.gater, changed); else effectSheet.show(id, t.sample.name, t.fx, changed);
+  },
   toggleEffect(i, id) { tracks[i].fx[id].on = !tracks[i].fx[id].on; pushFx(tracks[i]); },
   edit: i => editor.show(tracks[i].sample),
   replace: i => { say(''); go('library', tracks[i]); },
@@ -742,7 +748,7 @@ async function start() {
       const s = t && library.find(x => x.id === t.sample);
       if (!t || !s) continue;
       const { sample: _, ...saved } = t;
-      await addTrack(s, { ...saved, pitch: t.pitch ?? freshPitch(), fx: { ...freshFx(), ...t.fx }, cells: t.cells ?? S.row(true) });
+      await addTrack(s, { ...saved, pitch: t.pitch ?? freshPitch(), fx: readFx(t.fx), cells: t.cells ?? S.row(true) });
     }
   }
   undo = [];
