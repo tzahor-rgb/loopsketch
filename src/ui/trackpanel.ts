@@ -6,6 +6,7 @@ import { Sheet } from './sheet';
 export interface TrackInfo {
   name: string; summary: string;
   volume: number; pan: number; muted: boolean; solo: boolean;
+  effects: { id: 'gater'; name: string; on: boolean; text: string }[];
   key: Key | null; drums: boolean; pitch: PitchState; last: number | null;
 }
 export interface TrackActions {
@@ -17,6 +18,8 @@ export interface TrackActions {
   lock(i: number): void;
   shift(i: number, by: number): void;
   setShift(i: number, to: number): void;
+  effect(i: number, id: 'gater'): void;
+  toggleEffect(i: number, id: 'gater'): void;
   edit(i: number): void;
   replace(i: number): void;
   fill(i: number, on: boolean): void;
@@ -39,6 +42,7 @@ export class TrackPanel {
       <div class="row"><button class="lock"></button><p class="key-line"></p></div>
       <div class="shift"><button data-s="-12">−12</button><button data-s="-1" aria-label="Down one semitone">−</button><output></output><button data-s="1" aria-label="Up one semitone">+</button><button data-s="12">+12</button><button class="reset">Reset</button></div>
       <button class="last"></button></div>
+    <div class="field"><div class="label"><span>Effects</span></div><div class="effects"></div></div>
     <div class="field"><div class="label"><span>Loop</span></div><div class="seg wide"><button class="edit">Edit loop</button><button class="replace">Replace loop</button></div></div>
     <div class="field"><div class="label"><span>Blocks</span></div><div class="seg wide"><button class="fill">Fill all</button><button class="clear">Clear all</button></div></div>
     <button class="remove">Remove track</button>`);
@@ -58,6 +62,11 @@ export class TrackPanel {
     r.querySelectorAll<HTMLElement>('[data-s]').forEach(b => { b.onclick = () => { this.act.shift(this.track, Number(b.dataset.s)); this.draw(); }; });
     on('.reset', () => this.act.setShift(this.track, 0));
     on('.last', () => this.act.setShift(this.track, this.act.info(this.track)?.last ?? 0));
+    $('.effects', r).onclick = e => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+      if (b?.dataset.fx) this.act.effect(this.track, b.dataset.fx as 'gater');
+      if (b?.dataset.power) { this.act.toggleEffect(this.track, b.dataset.power as 'gater'); this.draw(); }
+    };
     $('.edit', r).onclick = () => this.act.edit(this.track);
     $('.replace', r).onclick = () => { this.close(); this.act.replace(this.track); };
     on('.fill', () => this.act.fill(this.track, true));
@@ -84,6 +93,9 @@ export class TrackPanel {
     $('.pan-text', r).textContent = t.pan === 0 ? 'Center' : `${Math.round(Math.abs(t.pan) * 100)}% ${t.pan < 0 ? 'left' : 'right'}`;
     $('.mute', r).classList.toggle('on', t.muted);
     $('.solo', r).classList.toggle('on', t.solo);
+
+    $('.effects', r).innerHTML = t.effects.map(x => `<button class="power${x.on ? ' on' : ''}" data-power="${x.id}" aria-label="${x.name} ${x.on ? 'off' : 'on'}">${x.on ? 'On' : 'Off'}</button>
+      <button class="effect" data-fx="${x.id}"><b>${x.name}</b><span>${escape(x.text)}</span></button>`).join('');
 
     const p = t.pitch, lock = $('.lock', r);
     lock.innerHTML = LOCK(p.locked);

@@ -121,3 +121,14 @@ nav { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 8px; align-items
 .beats i { width: 9px; height: 9px; border-radius: 50%; background: #3a4149; }
 .beats i.on { background: var(--accent); }
 @media (max-width: 374px) { .tempo label span { display: none; } }
+
+.effects { display: grid; grid-template-columns: 72px 1fr; gap: 6px; }
+.effect { text-align: left; }
+.effect span { color: var(--dim); font-size: 14px; margin-left: 10px; }
+.power.big { min-height: 56px; font-size: 18px; }
+.chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.chips button { padding: 0 4px; min-width: 0; }
+.steps { display: grid; gap: 6px; touch-action: none; }
+.steps i { height: 56px; border-radius: 8px; background: #22262b; border: 1px solid var(--line); }
+.steps i.beat { border-bottom: 3px solid #7b8590; }
+.steps i.on { background: var(--accent); }

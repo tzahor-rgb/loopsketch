@@ -4,6 +4,7 @@ import { SessionPlayer } from './engine/session';
 import { bpmOf, clampBpm, projectBpm } from './lib/bars';
 import { demoChords, demoDrums } from './lib/demo';
 import { keyName, sameKey, type Key } from './lib/keys';
+import { freshFx, GATE_PRESETS, sameGate, type Fx } from './lib/fx';
 import { clampShift, freshPitch, pitchState, toggleLock, type Pitch } from './lib/keysync';
 import { fitLoop, takeRegion } from './lib/loop';
 import * as S from './lib/song';
@@ -11,6 +12,7 @@ import { protect, store, type Sample } from './store';
 import { $, escape, fmt } from './ui/dom';
 import { Editor } from './ui/editor';
 import { Grid } from './ui/grid';
+import { GaterSheet } from './ui/gatersheet';
 import { KeySheet } from './ui/keysheet';
 import { SectionSheet } from './ui/sectionsheet';
 import { Sheet } from './ui/sheet';
@@ -30,6 +32,7 @@ interface Track {
   sample: Sample; source: Float32Array[];
   volume: number; pan: number; muted: boolean; solo: boolean;
   pitch: Pitch;
+  fx: Fx;
   cells: boolean[];
 }
 
@@ -87,7 +90,7 @@ $('#app').innerHTML = `
     <p id="picking"></p>
     <div id="list"></div>
     <p id="storage"></p>
-    <footer>Stage 4 test · v${__APP_VERSION__}</footer>
+    <footer>Stage 5 test · v${__APP_VERSION__}</footer>
     <input id="files" type="file" multiple accept="audio/*,.wav,.wave,.aif,.aiff,.aifc,.mp3" hidden>
     <input id="folder" type="file" webkitdirectory multiple hidden>
   </main>
@@ -230,7 +233,7 @@ function writeSession() {
   if (!loaded) return;
   store.saveSession({
     bpm: player.bpm, key: projectKey, keyFrom, bars, sections, loop, start: startBar,
-    tracks: tracks.map(t => ({ sample: t.sample.id, volume: t.volume, pan: t.pan, muted: t.muted, solo: t.solo, pitch: t.pitch, cells: t.cells })),
+    tracks: tracks.map(t => ({ sample: t.sample.id, volume: t.volume, pan: t.pan, muted: t.muted, solo: t.solo, pitch: t.pitch, cells: t.cells, fx: t.fx })),
   }).catch(failed('Could not save'));
 }
 
@@ -355,10 +358,11 @@ async function addTrack(s: Sample, saved: Partial<Track> = {}) {
     const source = await load(s);
     if (!library.includes(s) || tracks.length >= MAX_TRACKS) return;
     const slot = Array.from({ length: MAX_TRACKS }, (_, i) => i).find(i => !tracks.some(t => t.slot === i))!;
-    const t: Track = { sample: s, source, volume: 0.9, pan: 0, muted: false, solo: false, pitch: freshPitch(), cells: S.row(), ...saved, slot };
+    const t: Track = { sample: s, source, volume: 0.9, pan: 0, muted: false, solo: false, pitch: freshPitch(), fx: freshFx(), cells: S.row(), ...saved, slot };
     tracks.push(t);
     undo = [];
     range = null;
+    player.setFx(t.slot, t.fx);
     pushVoice(t);
     pushGains();
     pushPlan();
@@ -425,11 +429,19 @@ function setPitch(i: number, change: (t: Track) => Pitch) {
   draw();
 }
 
+function pushFx(t: Track) {
+  player.setFx(t.slot, t.fx);
+  saveSession();
+  panel.draw();
+}
+const gaterSheet = new GaterSheet();
+
 const panel = new TrackPanel({
   info(i) {
     const t = tracks[i];
     return t ? {
       name: t.sample.name, summary: `${summary(t.sample)} · ${speed(t.sample)}`, volume: t.volume, pan: t.pan, muted: t.muted, solo: t.solo,
+      effects: [{ id: 'gater', name: 'Trance gater', on: t.fx.gater.on, text: `${GATE_PRESETS.find(p => sameGate(p.settings, t.fx.gater))?.name ?? 'Custom'}, ${t.fx.gater.rate}` }],
       key: keyOf(t.sample), drums: typeOf(t.sample) === 'drums', pitch: pitchOf(t), last: t.pitch.last,
     } : null;
   },
@@ -440,6 +452,8 @@ const panel = new TrackPanel({
   lock: i => setPitch(i, t => toggleLock(t.pitch, pitchOf(t))),
   shift: (i, by) => setPitch(i, t => ({ ...t.pitch, manual: clampShift(t.pitch.manual + by) })),
   setShift: (i, to) => setPitch(i, t => ({ ...t.pitch, manual: clampShift(to) })),
+  effect: i => gaterSheet.show(tracks[i].sample.name, tracks[i].fx.gater, () => tracks[i] && pushFx(tracks[i])),
+  toggleEffect(i, id) { tracks[i].fx[id].on = !tracks[i].fx[id].on; pushFx(tracks[i]); },
   edit: i => editor.show(tracks[i].sample),
   replace: i => { say(''); go('library', tracks[i]); },
   fill: (i, on) => change(S.fill(song(), { top: i, bottom: i, from: 0, to: bars / S.BLOCK_BARS - 1 }, on)),
@@ -728,7 +742,7 @@ async function start() {
       const s = t && library.find(x => x.id === t.sample);
       if (!t || !s) continue;
       const { sample: _, ...saved } = t;
-      await addTrack(s, { ...saved, pitch: t.pitch ?? freshPitch(), cells: t.cells ?? S.row(true) });
+      await addTrack(s, { ...saved, pitch: t.pitch ?? freshPitch(), fx: { ...freshFx(), ...t.fx }, cells: t.cells ?? S.row(true) });
     }
   }
   undo = [];

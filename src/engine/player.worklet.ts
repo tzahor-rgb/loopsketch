@@ -1,3 +1,4 @@
+import type { Fx } from '../lib/fx';
 import { LoopCore, type Plan, type Update } from './core';
 
 declare const sampleRate: number;
@@ -8,6 +9,7 @@ export type ToPlayer =
   | { type: 'play'; bar: number } | { type: 'jump'; bar: number } | { type: 'stop' }
   | { type: 'update'; update: Update }
   | { type: 'plan'; plan: Plan }
+  | { type: 'fx'; track: number; fx: Fx }
   | { type: 'gain'; track: number; left: number; right: number }
   | { type: 'click'; on: boolean };
 
@@ -25,6 +27,7 @@ class Player extends AudioWorkletProcessor {
         case 'stop': this.core.stop(); break;
         case 'update': this.core.update(m.update); break;
         case 'plan': this.core.setPlan(m.plan); break;
+        case 'fx': this.core.setFx(m.track, m.fx); break;
         case 'gain': this.core.setGain(m.track, m.left, m.right); break;
         case 'click': this.core.click = m.on; break;
       }

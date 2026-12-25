@@ -1,4 +1,5 @@
 /** Two-way glue between the tracks and the player: renders what changed, then swaps it in on a bar line. */
+import type { Fx } from '../lib/fx';
 import { loopFrames } from '../lib/bars';
 import { takeRegion, type Fit, type LoopType } from '../lib/loop';
 import { AudioOut, SAMPLE_RATE, stretcher, type PlayerState } from './audio';
@@ -30,6 +31,7 @@ export class SessionPlayer {
 
   private plan: Plan = { bars: 32, rows: [], loop: null };
   private readonly voices: (Voice | null)[];
+  private readonly fx = new Map<number, Fx>();
   private rawPreview: AudioBufferSourceNode | null = null;
   private readonly out: AudioOut;
   private readonly sent: string[];
@@ -79,6 +81,8 @@ export class SessionPlayer {
 
   setPlan(plan: Plan) { this.plan = plan; this.out.send({ type: 'plan', plan }); }
 
+  setFx(i: number, fx: Fx) { this.fx.set(i, fx); this.out.send({ type: 'fx', track: i, fx }); }
+
   jump(bar: number) { this.out.send({ type: 'jump', bar }); }
 
   /** Loops a sound as it is, without the song. Call prepare() from the tap first. */
@@ -96,6 +100,7 @@ export class SessionPlayer {
     this.voices.forEach((_, i) => this.sendGain(i));
     this.out.send({ type: 'click', on: this.click });
     this.out.send({ type: 'plan', plan: this.plan });
+    this.fx.forEach((fx, i) => this.out.send({ type: 'fx', track: i, fx }));
   }
 
   /** Call directly from a tap. */

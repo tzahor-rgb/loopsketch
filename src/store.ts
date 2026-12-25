@@ -1,4 +1,5 @@
 /** Everything kept on the device: original files, their settings and the current session. */
+import type { Fx } from './lib/fx';
 import type { Key } from './lib/keys';
 import type { Pitch } from './lib/keysync';
 import type { Auto, Manual } from './lib/loop';
@@ -22,7 +23,7 @@ export interface Session {
   key?: Key | null;
   /** Loop that the project key was taken from. */
   keyFrom?: string | null;
-  tracks: ({ sample: string; volume: number; muted: boolean; pitch?: Pitch; pan?: number; solo?: boolean; cells?: boolean[] } | null)[];
+  tracks: ({ sample: string; volume: number; muted: boolean; pitch?: Pitch; pan?: number; solo?: boolean; cells?: boolean[]; fx?: Fx } | null)[];
   bars?: number;
   sections?: Section[];
   loop?: { on: boolean; from: number; to: number };
