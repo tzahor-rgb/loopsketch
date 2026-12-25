@@ -1,7 +1,7 @@
 import './style.css';
 import { analyzer, decode, SAMPLE_RATE } from './engine/audio';
 import { SessionPlayer } from './engine/session';
-import { bpmOf, clampBpm } from './lib/bars';
+import { bpmOf, clampBpm, projectBpm } from './lib/bars';
 import { demoChords, demoDrums } from './lib/demo';
 import { keyName, sameKey, type Key } from './lib/keys';
 import { clampShift, freshPitch, pitchState, toggleLock, type Pitch } from './lib/keysync';
@@ -183,7 +183,8 @@ function drawLibrary() {
     const on = preview?.id === s.id;
     return `<div class="item"><button class="hear${on ? ' on' : ''}" data-hear="${s.id}" aria-label="${on ? 'Stop preview' : 'Preview'}">${on ? '■' : '▶\uFE0E'}</button>
       <button class="loop${armed === s.id ? ' danger' : ''}" data-id="${s.id}"><b>${escape(s.name)}</b>
-      <span class="${bpmDoubt(s) || keyDoubt(s) ? 'warn' : ''}">${armed === s.id ? `Tap again to delete${n ? ` it and its ${n > 1 ? `${n} tracks` : 'track'}` : ''}` : escape(summary(s))}</span>${n && armed !== s.id ? `<small>${n > 1 ? `${n}× ` : ''}in use</small>` : ''}</button></div>`;
+      <span class="${bpmDoubt(s) || keyDoubt(s) ? 'warn' : ''}">${armed === s.id ? `Tap again to delete${n ? ` it and its ${n > 1 ? `${n} tracks` : 'track'}` : ''}` : escape(summary(s))}</span>${n && armed !== s.id ? `<small>${n > 1 ? `${n}× ` : ''}in use</small>` : ''}</button>
+      <button class="plus" data-add="${s.id}" aria-label="Add as a track"${tracks.length >= MAX_TRACKS || latch || picking ? ' disabled' : ''}>${icon('<path d="M12 5v14M5 12h14"/>')}</button></div>`;
   }).join('') || '<p class="blank">No loops yet. Use the first two buttons to import files or a whole folder.</p>';
   const mb = library.reduce((n, s) => n + s.bytes, 0) / 1e6;
   $('#storage').textContent = `${library.length} ${library.length === 1 ? 'loop' : 'loops'}, ${mb.toFixed(1)} MB on this device. `
@@ -196,13 +197,15 @@ function drawPlayhead() {
 }
 
 let shownPage = 0;
+let wasPlaying = false;
 function drawPlayer() {
   const { playing, bar, beat } = player.state;
   el.play.textContent = player.interrupted ? 'Continue' : playing ? 'Stop' : 'Play';
   el.play.classList.toggle('on', playing);
   el.bar.textContent = String((playing ? bar : startBar) + 1);
   el.beats.forEach((b, i) => b.classList.toggle('on', playing && i === beat));
-  if (!playing && preview?.synced) stopPreview();
+  if (wasPlaying && !playing && preview?.synced) stopPreview();
+  wasPlaying = playing;
   // Follow the song from page to page, unless another page was opened on purpose.
   const at = Math.floor(bar / 32);
   if (playing && at !== shownPage && page === shownPage && !range) { page = at; draw(); }
@@ -352,7 +355,7 @@ async function addTrack(s: Sample, saved: Partial<Track> = {}) {
     const source = await load(s);
     if (!library.includes(s) || tracks.length >= MAX_TRACKS) return;
     const slot = Array.from({ length: MAX_TRACKS }, (_, i) => i).find(i => !tracks.some(t => t.slot === i))!;
-    const t: Track = { sample: s, source, volume: 0.9, pan: 0, muted: false, solo: false, pitch: freshPitch(), cells: S.row(true), ...saved, slot };
+    const t: Track = { sample: s, source, volume: 0.9, pan: 0, muted: false, solo: false, pitch: freshPitch(), cells: S.row(), ...saved, slot };
     tracks.push(t);
     undo = [];
     range = null;
@@ -376,6 +379,32 @@ async function replaceLoop(t: Track, s: Sample) {
   } catch (err) {
     failed(`Could not open "${s.name}"`)(err);
   }
+}
+
+/** Adds a loop as the lowest track, with no blocks on. The first track also sets the project's tempo and key. */
+let adding = false;
+async function addFromLibrary(s: Sample) {
+  if (adding) return;
+  adding = true;
+  const first = !tracks.length, before = tracks.length;
+  say('');
+  await addTrack(s);
+  adding = false;
+  if (tracks.length > before) {
+    const f = fitOf(s), key = loopKey(s), set: string[] = [];
+    if (first) {
+      setBpm(projectBpm(bpmOf(f.frames, f.bars, SAMPLE_RATE)));
+      set.push(`${fmt(player.bpm)} BPM${bpmDoubt(s) ? ' (estimated)' : ''}`);
+    }
+    // After a drum loop, the first loop with a key still gets to set it.
+    if ((first || !projectKey) && key.type === 'tonal' && key.key && key.level !== 'low') {
+      setProjectKey(key.key, s.id);
+      set.push(`${keyName(key.key)}${keyDoubt(s) ? ' (estimated)' : ''}`);
+    }
+    say(`Added as track ${tracks.length}.${set.length ? ` Project set to ${set.join(', ')}.` : ''}`);
+  }
+  draw();
+  drawLibrary();
 }
 
 function removeTrack(t: Track) {
@@ -428,6 +457,8 @@ function setProjectKey(key: Key | null, from: string | null) {
   projectKey = key;
   keyFrom = from;
   tracks.forEach(t => pushVoice(t, 200));
+  const heard = preview?.synced && library.find(s => s.id === preview!.id);
+  if (heard) load(heard).then(source => { if (preview?.synced && preview.id === heard.id) previewInSync(heard, source); }).catch(() => {});
   saveSession();
   draw();
 }
@@ -494,8 +525,6 @@ const editor = new Editor({
     draw();
     drawLibrary();
   },
-  full: () => (tracks.length >= MAX_TRACKS ? 'All 8 tracks are in use' : ''),
-  addTrack: s => { say(''); void addTrack(s).then(() => { panel.close(); go('grid'); }); },
   remove: deleteLoop,
   matchProject: setBpm,
 });
@@ -525,6 +554,10 @@ function stopPreview() {
   drawLibrary();
 }
 
+function previewInSync(s: Sample, source: Float32Array[]) {
+  player.setVoice(PREVIEW, { sample: s.id, source, fit: fitOf(s), type: typeOf(s), shift: pitchState(freshPitch(), loopKey(s), projectKey).shift, gain: [0.8, 0.8] });
+}
+
 /** Stopped: the loop as it is. While the song plays: in sync, in the project's tempo and key. */
 async function togglePreview(s: Sample) {
   const same = preview?.id === s.id;
@@ -536,10 +569,7 @@ async function togglePreview(s: Sample) {
     await player.prepare();
     const source = await load(s);
     if (preview !== mine) return;
-    const fit = fitOf(s);
-    if (mine.synced) {
-      player.setVoice(PREVIEW, { sample: s.id, source, fit, type: typeOf(s), shift: pitchState(freshPitch(), loopKey(s), projectKey).shift, gain: [0.8, 0.8] });
-    } else player.playRaw(takeRegion(source, fit.frames, SAMPLE_RATE));
+    if (mine.synced) previewInSync(s, source); else player.playRaw(takeRegion(source, fitOf(s).frames, SAMPLE_RATE));
   } catch (err) {
     if (preview === mine) stopPreview();
     failed(`Could not play "${s.name}"`)(err);
@@ -600,7 +630,12 @@ function go(to: typeof view, pick: typeof picking = null) {
 }
 
 el.play.onclick = () => {
-  if (preview && !preview.synced) stopPreview();
+  if (preview && !preview.synced) {
+    // The preview carries on, now in the project's tempo and key.
+    const s = library.find(x => x.id === preview!.id)!, mine = preview;
+    player.stopRaw();
+    load(s).then(source => { if (preview === mine) { mine.synced = true; previewInSync(s, source); } }).catch(failed(`Could not play "${s.name}"`));
+  }
   if (loop.on && (startBar < loop.from * S.BLOCK_BARS || startBar >= loop.to * S.BLOCK_BARS)) startBar = loop.from * S.BLOCK_BARS;
   void player.toggle(startBar);
 };
@@ -644,9 +679,10 @@ el.folder.onchange = () => { const list = [...(el.folder.files ?? [])]; el.folde
 el.files.onchange = () => { const list = [...(el.files.files ?? [])]; el.files.value = ''; if (list.length) void importFiles(list); };
 el.list.onclick = async e => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('button');
-  const s = library.find(x => x.id === (b?.dataset.hear ?? b?.dataset.id));
+  const s = library.find(x => x.id === (b?.dataset.hear ?? b?.dataset.add ?? b?.dataset.id));
   if (!s) return;
   if (b!.dataset.hear) return void togglePreview(s);
+  if (b!.dataset.add) return void addFromLibrary(s);
   if (latch === 'rename') return renameLoop(s);
   if (latch === 'delete') {
     if (armed === s.id) { armed = null; deleteLoop(s); } else { armed = s.id; drawLibrary(); }
@@ -678,7 +714,7 @@ async function start() {
       await store.add(s);
       library.unshift(s);
     }
-    for (const s of library.slice(0, 2)) await addTrack(s);
+    for (const s of library.slice(0, 2)) await addTrack(s, { cells: S.row(true) });
   } else {
     player.setBpm(session.bpm);
     projectKey = session.key ?? null;

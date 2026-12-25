@@ -62,7 +62,8 @@ main { flex: 1; min-height: 0; }
 
 .item { display: flex; gap: 6px; }
 .item .loop { flex: 1; min-width: 0; }
-.hear { flex: none; width: 56px; padding: 0; font-size: 18px; }
+.plus { flex: none; width: 52px; padding: 0; display: grid; place-items: center; }
+.hear { flex: none; width: 52px; padding: 0; font-size: 18px; }
 .lengths { display: grid; gap: 8px; }
 .lengths button { min-height: 60px; font-size: 18px; }
 .bar-in { flex: none !important; width: 100% !important; font-size: 44px !important; }

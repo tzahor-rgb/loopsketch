@@ -35,7 +35,7 @@ export class Grid {
     root.innerHTML = `
       <div class="top"><div class="corner"></div><div class="lane"><div class="names"></div><div class="ruler"></div></div></div>
       <div class="rows"><div class="heads"></div><div class="cells"></div><div class="playhead" hidden></div></div>
-      <p class="blank" hidden>No tracks yet. Open Loops, tap a loop, then "Add as a new track".</p>`;
+      <p class="blank" hidden>No tracks yet. Open Loops and tap + next to a loop.</p>`;
     this.bindCells($('.cells', root));
     this.bindRuler($('.ruler', root));
     $('.names', root).onclick = e => {

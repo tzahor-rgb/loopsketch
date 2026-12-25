@@ -5,6 +5,13 @@ export const MAX_BPM = 200;
 export const clampBpm = (bpm: number) =>
   Math.min(MAX_BPM, Math.max(MIN_BPM, Math.round(bpm * 100) / 100));
 
+/** A loop's tempo as a project tempo: whole numbers when it is one, halved or doubled into range. */
+export function projectBpm(bpm: number) {
+  while (bpm < MIN_BPM) bpm *= 2;
+  while (bpm > MAX_BPM) bpm /= 2;
+  return clampBpm(Math.abs(bpm - Math.round(bpm)) < 0.05 ? Math.round(bpm) : bpm);
+}
+
 export const framesPerBar = (bpm: number, sampleRate: number) => (240 * sampleRate) / bpm;
 
 /** Exact whole-sample length of a loop. */
