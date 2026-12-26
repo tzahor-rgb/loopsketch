@@ -1,4 +1,5 @@
-<?xml version="1.0" encoding="UTF-8"?>
+/** A Live 10.1.15 set with one audio track. See LICENSE.txt for where it comes from. Personal data was removed. */
+export default `<?xml version="1.0" encoding="UTF-8"?>
 <Ableton MajorVersion="5" MinorVersion="10.0_377" SchemaChangeCount="3" Creator="Ableton Live 10.1.15" Revision="38482bc723e52fbede344f40166043c9e5f3833c">
 <LiveSet>
 <NextPointeeId Value="{{NEXT}}" />
@@ -2611,3 +2612,4 @@
 </ViewStates>
 </LiveSet>
 </Ableton>
+`;

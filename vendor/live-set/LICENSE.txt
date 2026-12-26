@@ -1,5 +1,6 @@
-live-set.xml is derived from a test file of als-parser 1.2.0
-(https://github.com/ununu-p2p/als-parser), published under the ISC license.
+src/set-template.ts and src/midi-track-template.ts are derived from test files of als-parser 1.2.0
+(https://github.com/ununu-p2p/als-parser), published under the ISC license. Personal data and
+instruments were removed.
 
 ISC License
 

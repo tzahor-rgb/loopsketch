@@ -1,52 +1,17 @@
 /**
  * Ableton Live project: a folder with the set and its audio, packed as ZIP.
- * The set is made from one saved by Live 10, because the format is not documented. Newer versions open older sets.
+ * The set itself is written by vendor/live-set, which is shared with Pattern Cloner. Do not edit it here, see scripts/vendor-live-set.mjs.
  */
-import template from '../../vendor/live-set.xml?raw';
+import { buildLiveSet, type LiveClip, type LiveTrack, type Marker } from '../../vendor/live-set/src/index';
 import type { Key } from './keys';
 import { fileName, WAV_HEADER } from './wav';
 import { barInRun, BLOCK_BARS, labels, type Song } from './song';
 import { crcOf, zip, type ZipFile } from './zip';
 
-/** A stretch of the track, in beats. All clips of a track are windows into its one file, so their edges can be dragged open. */
-export interface LiveClip { start: number; end: number; tail?: boolean }
-export interface LiveTrack { name: string; file: string; frames: number; clips: LiveClip[] }
-export interface Marker { beat: number; name: string }
+export type { LiveClip, LiveTrack, Marker };
 
-const xml = (s: string) => s.replace(/[\u0000-\u001f]/g, ' ').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-/** Color numbers of Live's palette. Tracks count from 140, clips from 0. */
-const COLORS = [1, 9, 12, 5, 10, 14, 7, 3];
-/** Things that automation can point at. Their ids must be unique in the whole set. */
-const TARGETS = /<((?:\w*ModulationTarget)|AutomationTarget) Id="\d+">/g;
-
-export function liveSet(bpm: number, sampleRate: number, tracks: LiveTrack[], key: Key | null = null, markers: Marker[] = [], date = Date.now()): string {
-  let next = Number(/<VolumeModulationTarget Id="(\d+)"/.exec(template)![1]);
-  for (const m of template.matchAll(/ Id="(\d+)"/g)) next = Math.max(next, Number(m[1]) + 1);
-  const from = template.indexOf('<AudioTrack '), to = template.indexOf('</AudioTrack>') + 14;
-  const model = template.slice(from, to);
-  const put = (s: string, values: Record<string, string | number>) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => String(values[k]));
-  const a = model.indexOf('<AudioClip '), b = model.indexOf('</AudioClip>') + 13;
-  const clipModel = model.slice(a, b), clipsHere = '{{CLIPS}}\n';
-  const body = tracks.map((t, i) => {
-    const color = COLORS[i % COLORS.length];
-    const shared = { NAME: xml(t.name), FILE: xml(t.file), DATE: Math.floor(date / 1000), CLIPCOLOR: color, FRAMES: t.frames, RATE: sampleRate,
-      // The second marker sits 1/32 beat in and sets the tempo of the clip.
-      MARKER: (60 / bpm) * 0.03125 };
-    const clips = t.clips.map((c, k) => put(clipModel, { ...shared, CLIP: k, START: c.start, END: c.end, CLIPNAME: xml(t.name) + (c.tail ? ' tail' : '') })).join('');
-    return put((model.slice(0, a) + clipsHere + model.slice(b)).replace(TARGETS, (_, name) => `<${name} Id="${next++}">`), {
-      ...shared, TRACK: 100 + i, TRACKCOLOR: 140 + color, CLIPS: clips,
-    });
-  }).join('');
-  const locators = markers.map((m, i) => `
-<Locator Id="${i}">
-<LomId Value="0" />
-<Time Value="${m.beat}" />
-<Name Value="${xml(m.name)}" />
-<Annotation Value="" />
-<IsSongStart Value="false" />
-</Locator>`).join('') + '\n';
-  return put(template.slice(0, from) + body + template.slice(to), { BPM: bpm, NEXT: next, ROOT: key?.root ?? 0, SCALE: key?.mode === 'minor' ? 'Minor' : 'Major', LOCATORS: locators });
-}
+export const liveSet = (bpm: number, sampleRate: number, tracks: LiveTrack[], key: Key | null = null, markers: Marker[] = [], date = Date.now()) =>
+  buildLiveSet({ bpm, audio: { sampleRate, tracks, date }, key, markers });
 
 /** One clip for each time the track comes in, cut where named sections begin and end. Beats count from bar `from`. */
 export function clipsOf(song: Song, row: number, from: number, to: number): LiveClip[] {
