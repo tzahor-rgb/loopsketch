@@ -10,7 +10,9 @@ mkdir -p "$dir/source" "$dir/site"
 git archive HEAD | tar -x -C "$dir/source"
 git bundle create -q "$dir/history.bundle" HEAD
 tar -c -C "$site" --exclude=./.git . | tar -x -C "$dir/site"
-cp TROUBLESHOOTING.md "$dir/"; cp "$site/help.html" "$dir/help-hebrew.html"
+cp TROUBLESHOOTING.md "$dir/"
+# Outside the app its links have to name the site.
+sed 's#href="\./#href="https://tzahor-rgb.github.io/loopsketch/#g' "$site/help.html" > "$dir/help-hebrew.html"
 cat > "$dir/START-HERE.txt" <<T
 Sketcher 27 $version, commit $(git rev-parse HEAD), archived $(date -u +%F)
 

@@ -46,9 +46,9 @@ function text(e) { return e && (e.message || e.name) || String(e); }
 function button(label, act) { var b = document.createElement('button'); b.textContent = label; b.onclick = function () { act(b); }; $('work').appendChild(b); return b; }
 function day() { var d = new Date(), two = function (n) { return (n < 10 ? '0' : '') + n; }; return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()); }
 
-/** The share menu opens only right after a tap, so the file must be there before it. */
+/** The share menu opens only right after a tap, so the file must be there before it. On a computer files are saved instead. */
 function hand(file) {
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+  if (navigator.maxTouchPoints !== 0 && navigator.canShare && navigator.canShare({ files: [file] })) {
     navigator.share({ files: [file] }).then(function () { $('work-say').textContent = 'Shared. Check that the file is where you put it.'; }, function (e) { if (e.name !== 'AbortError') { download(file); } });
   } else download(file);
 }

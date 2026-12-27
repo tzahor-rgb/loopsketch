@@ -96,6 +96,7 @@ A release is made by the last step of `deploy.yml` for every new version number,
 - Rescue makes one ZIP for each project and one with the loops that no project uses. That one restores as a project without tracks.
 
 ## Known limits, not faults
+- iPad and Mac work with the same address. Every device has its own storage. On a Mac the export is saved with "Save to this device". iPads say that they are a Mac, but have touch points.
 - 8 tracks, 128 bars, 5 minutes for a file, and 500 MB of rendered loops together. More makes iOS close the app.
 - A backup holds one project. There is none for all of them, except on the rescue page.
 - The label under the icon stays what it was when the icon was added.
