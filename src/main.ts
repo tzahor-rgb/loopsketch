@@ -30,6 +30,8 @@ import { TempoSheet } from './ui/temposheet';
 import { TrackPanel } from './ui/trackpanel';
 
 declare const __APP_VERSION__: string;
+const splash = document.querySelector('#splash small');
+if (splash) splash.textContent = __APP_VERSION__.split(' ')[0];
 
 const MAX_TRACKS = 8;
 /** Extra player voice for previews, always running in sync with the song. */

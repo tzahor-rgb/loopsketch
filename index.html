@@ -12,8 +12,33 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon-192.png">
 <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<style>
+/* Seen only when the app really starts, never when an open one comes back to the front. */
+#splash { position: fixed; inset: 0; z-index: 99; display: grid; place-content: center; justify-items: center; gap: 6px; background: #101214; color: #eceff1; font-family: -apple-system, system-ui, sans-serif; transition: opacity .3s; }
+#splash svg { width: 176px; margin-bottom: 18px; } #splash b { font-size: 30px; letter-spacing: -.3px; } #splash small { min-height: 20px; font-size: 14px; color: #97a1ab; }
+#splash .lit { animation: lit .3s both; } #splash.over { opacity: 0; pointer-events: none; }
+@keyframes lit { from { fill: #2b3036; } }
+@media (prefers-reduced-motion: reduce) { #splash .lit { animation: none; } }
+html.starting dialog { opacity: 0; pointer-events: none; }
+</style>
+<script>
+document.documentElement.classList.add('starting');
+(() => {
+  const end = () => {
+    removeEventListener('pointerdown', end, true);
+    document.documentElement.classList.remove('starting');
+    const s = document.getElementById('splash');
+    s?.classList.add('over');
+    setTimeout(() => s?.remove(), 350);
+  };
+  // Counts from when the app is ready to be drawn, and goes away even if the app failed. A tap skips it.
+  addEventListener('DOMContentLoaded', () => requestAnimationFrame(() => setTimeout(end, 1300)));
+  addEventListener('pointerdown', end, true);
+})();
+</script>
 </head>
 <body>
+<div id="splash"><svg viewBox="0 0 300 222" aria-hidden="true"><rect x="0" y="0" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.15s"/><rect x="78" y="0" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.32s"/><rect x="156" y="0" width="66" height="66" rx="14" fill="#2b3036"/><rect x="234" y="0" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.66s"/><rect x="0" y="78" width="66" height="66" rx="14" fill="#2b3036"/><rect x="78" y="78" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.32s"/><rect x="156" y="78" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.49s"/><rect x="234" y="78" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.66s"/><rect x="0" y="156" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.15s"/><rect x="78" y="156" width="66" height="66" rx="14" fill="#2b3036"/><rect x="156" y="156" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.49s"/><rect x="234" y="156" width="66" height="66" rx="14" fill="#2b3036"/></svg><b>LoopSketch</b><small></small></div>
 <div id="app"></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
