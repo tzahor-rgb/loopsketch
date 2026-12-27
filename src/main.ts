@@ -34,7 +34,8 @@ declare const __APP_VERSION__: string;
 const MAX_TRACKS = 8;
 /** Extra player voice for previews, always running in sync with the song. */
 const PREVIEW = MAX_TRACKS;
-const MAX_SECONDS = 90;
+/** Long enough for a whole drum track of 128 bars from Pattern Cloner. */
+const MAX_SECONDS = 300;
 
 interface Track {
   /** Fixed player voice, so that removing a track does not disturb the others. */

@@ -13,7 +13,7 @@ export interface Auto {
 }
 export interface Manual { bpm?: number; bars?: number; key?: Key | null; type?: LoopType }
 
-export const MAX_LOOP_BARS = 64;
+export const MAX_LOOP_BARS = 128;
 export const LOOP_BPM = { min: 30, max: 300 };
 
 export interface Fit {
