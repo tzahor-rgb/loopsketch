@@ -97,6 +97,7 @@ main { flex: 1; min-height: 0; }
 .loop.used { border-color: var(--c); background: color-mix(in srgb, var(--c) 14%, var(--card)); box-shadow: inset 4px 0 var(--c); }
 .loop small { float: right; margin-left: 8px; padding: 0 8px; border-radius: 11px; background: var(--c); color: var(--on); font-size: 13px; font-weight: 600; line-height: 22px; }
 .blank, #storage { color: var(--dim); font-size: 14px; }
+footer a { color: var(--accent); }
 footer { color: var(--dim); font-size: 13px; padding: 8px 0; }
 
 .sheet { width: 100%; max-width: 640px; height: 100dvh; max-height: none; margin: 0 auto; padding: 0; border: 0; background: var(--bg); color: var(--text); overflow: hidden; }

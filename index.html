@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>LoopSketch</title>
+<title>Sketcher 27</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#101214">
 <meta name="description" content="A sketchbook for loop-based tracks">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="LoopSketch">
+<meta name="apple-mobile-web-app-title" content="Sketcher 27">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon-192.png">
@@ -19,26 +19,43 @@
 #splash .lit { animation: lit .3s both; } #splash.over { opacity: 0; pointer-events: none; }
 @keyframes lit { from { fill: #2b3036; } }
 @media (prefers-reduced-motion: reduce) { #splash .lit { animation: none; } }
+#splash div { display: none; } #splash.failed div { display: grid; gap: 10px; margin-top: 22px; padding: 0 24px; text-align: center; } #splash.failed small { display: none; }
+#splash a { display: block; min-width: 230px; padding: 14px; border: 1px solid #2b3036; border-radius: 10px; background: #22262b; color: inherit; text-decoration: none; }
 html.starting dialog { opacity: 0; pointer-events: none; }
 </style>
 <script>
 document.documentElement.classList.add('starting');
 (() => {
-  const end = () => {
-    removeEventListener('pointerdown', end, true);
-    document.documentElement.classList.remove('starting');
-    const s = document.getElementById('splash');
-    s?.classList.add('over');
-    setTimeout(() => s?.remove(), 350);
-  };
-  // Counts from when the app is ready to be drawn, and goes away even if the app failed. A tap skips it.
-  addEventListener('DOMContentLoaded', () => requestAnimationFrame(() => setTimeout(end, 1300)));
-  addEventListener('pointerdown', end, true);
+  const root = document.documentElement, KEY = 'loopsketch:errors', born = performance.now(), splash = () => document.getElementById('splash');
+  let ready = 0, skip = false, broken = false;
+  // The last errors, for the report on the rescue page.
+  const note = text => { try { const all = JSON.parse(localStorage.getItem(KEY) || '[]'); all.push(`${new Date().toISOString()} ${String(text).slice(0, 400)}`); localStorage.setItem(KEY, JSON.stringify(all.slice(-10))); } catch { /* no storage */ } };
+  addEventListener('error', e => {
+    const file = e.target !== window && (e.target.src || e.target.href);
+    note(file ? `not loaded: ${file}` : `${e.message} at ${(e.filename || '').split('/').pop()}:${e.lineno}:${e.colno}`);
+    if (!('started' in root.dataset) && (!file || e.target.localName === 'script')) broken = true;
+  }, true);
+  addEventListener('unhandledrejection', e => note(`promise: ${e.reason?.stack || e.reason}`));
+  // The app sets `started` in its last line. Until then the splash stays, and says so when that takes too long.
+  const watch = setInterval(() => {
+    const now = performance.now();
+    if ('started' in root.dataset) {
+      ready ||= now;
+      if (!skip && now - ready < 1300) return;
+      clearInterval(watch);
+      removeEventListener('pointerdown', tap, true);
+      root.classList.remove('starting');
+      splash()?.classList.add('over');
+      setTimeout(() => splash()?.remove(), 350);
+    } else if (splash() && (broken || now - born > 10000)) splash().classList.add('failed');
+  }, 50);
+  const tap = () => { skip = true; };
+  addEventListener('pointerdown', tap, true);
 })();
 </script>
 </head>
 <body>
-<div id="splash"><svg viewBox="0 0 300 222" aria-hidden="true"><rect x="0" y="0" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.15s"/><rect x="78" y="0" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.32s"/><rect x="156" y="0" width="66" height="66" rx="14" fill="#2b3036"/><rect x="234" y="0" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.66s"/><rect x="0" y="78" width="66" height="66" rx="14" fill="#2b3036"/><rect x="78" y="78" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.32s"/><rect x="156" y="78" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.49s"/><rect x="234" y="78" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.66s"/><rect x="0" y="156" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.15s"/><rect x="78" y="156" width="66" height="66" rx="14" fill="#2b3036"/><rect x="156" y="156" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.49s"/><rect x="234" y="156" width="66" height="66" rx="14" fill="#2b3036"/></svg><b>LoopSketch</b><small></small></div>
+<div id="splash"><svg viewBox="0 0 300 222" aria-hidden="true"><rect x="0" y="0" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.15s"/><rect x="78" y="0" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.32s"/><rect x="156" y="0" width="66" height="66" rx="14" fill="#2b3036"/><rect x="234" y="0" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.66s"/><rect x="0" y="78" width="66" height="66" rx="14" fill="#2b3036"/><rect x="78" y="78" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.32s"/><rect x="156" y="78" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.49s"/><rect x="234" y="78" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.66s"/><rect x="0" y="156" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.15s"/><rect x="78" y="156" width="66" height="66" rx="14" fill="#2b3036"/><rect x="156" y="156" width="66" height="66" rx="14" class="lit" fill="#ffb454" style="animation-delay:0.49s"/><rect x="234" y="156" width="66" height="66" rx="14" fill="#2b3036"/></svg><b>Sketcher 27</b><small></small><div role="alert"><p>The app did not start.</p><a href="./">Try again</a><a href="./rescue.html">Save my work, or repair</a><a href="./help.html">Help, in Hebrew</a></div></div>
 <div id="app"></div>
 <script type="module" src="/src/main.ts"></script>
 </body>

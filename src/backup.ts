@@ -27,8 +27,8 @@ export async function readBackup(
 ): Promise<{ project: Project; added: Sample[] }> {
   const entries = await unzip(file), json = entries.get('project.json');
   const contents = json && JSON.parse(new TextDecoder().decode(await json())) as Contents;
-  if (contents?.app !== 'loopsketch' || !contents.project?.tracks) throw new Error('this is not a LoopSketch backup');
-  if (contents.format !== 1) throw new Error('this backup was made by a newer version of LoopSketch');
+  if (contents?.app !== 'loopsketch' || !contents.project?.tracks) throw new Error('this is not a Sketcher 27 backup');
+  if (contents.format !== 1) throw new Error('this backup was made by a newer version of Sketcher 27');
   // Reads all audio before storing any, so a damaged file changes nothing.
   const ids = new Map<string, string>(), fresh: { s: Sample; read?: () => Promise<ArrayBuffer> }[] = [];
   const settings = (s: Sample) => JSON.stringify([s.frames, s.bytes, s.auto, s.manual]);

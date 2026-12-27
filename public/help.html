@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>Sketcher 27: עזרה</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101214">
+<style>
+:root { color-scheme: dark; font: 17px/1.6 -apple-system, system-ui, sans-serif; }
+* { box-sizing: border-box; margin: 0; }
+body { background: #101214; color: #eceff1; max-width: 720px; margin: auto; padding: calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 28px); }
+h1 { font-size: 25px; line-height: 1.3; } h2 { font-size: 20px; margin: 30px 0 6px; color: #ffb454; } p, li { margin-top: 6px; } ol, ul { padding-inline-start: 24px; }
+a { color: #ffb454; } bdi { font-weight: 600; } .box { margin-top: 14px; padding: 12px 14px; border: 1px solid #ffb454; border-radius: 12px; }
+.go { display: block; margin-top: 10px; padding: 13px 16px; border: 1px solid #2b3036; border-radius: 10px; background: #22262b; text-decoration: none; color: inherit; }
+pre { margin-top: 8px; padding: 12px; border: 1px solid #2b3036; border-radius: 10px; font: inherit; font-size: 15px; white-space: pre-wrap; -webkit-user-select: text; user-select: text; }
+</style>
+</head>
+<body>
+<h1>Sketcher 27: מה עושים כשמשהו לא עובד</h1>
+<a class="go" href="./">חזרה לאפליקציה</a>
+<a class="go" href="./rescue.html">דף החילוץ (<bdi>Rescue</bdi>): שמירת העבודה, תיקון ודוח</a>
+<div class="box"><b>הכלל החשוב ביותר:</b> לא מוחקים את האפליקציה ממסך הבית לפני ששמרת גיבוי. העבודה שלך נמצאת רק באייפון, ומחיקת הסמל מוחקת אותה.</div>
+
+<h2>קודם כול, לפי הסדר</h2>
+<ol>
+<li>סגור את האפליקציה לגמרי (החלקה למעלה מתחתית המסך, ואז החלקה של החלון למעלה) ופתח אותה שוב. אם מסך הפתיחה עם הלוגו מופיע, היא באמת נפתחה מחדש.</li>
+<li>הפעל מחדש את האייפון.</li>
+<li>ודא שיש חיבור לאינטרנט, ופתח שוב. כך מתקבלת הגרסה האחרונה.</li>
+<li>עדיין לא עובד? פתח את דף החילוץ, <b>שמור את העבודה</b>, ואז הקש <bdi>Load a new copy of the app</bdi>.</li>
+<li>גם זה לא עזר? הקש שם <bdi>Copy the report</bdi>, ושלח את הדוח ל־Claude עם הנוסח שבסוף הדף הזה.</li>
+</ol>
+
+<h2>האפליקציה לא עולה</h2>
+<p>אם היא לא מצליחה לעלות, אחרי כמה שניות מופיע על מסך הפתיחה <bdi>The app did not start</bdi> עם כפתורים. הקש <bdi>Save my work, or repair</bdi>. הדף הזה לא תלוי באפליקציה ולכן אמור לעבוד גם כשהיא שבורה.</p>
+<p>אם המסך לבן או שחור לגמרי, בלי לוגו: ייתכן שהאתר לא זמין או שהעותק שבאייפון נמחק. אל תמחק את הסמל. שלח ל־Claude את הנוסח שבסוף הדף.</p>
+
+<h2>אין צליל</h2>
+<ul>
+<li>בדוק את עוצמת הקול ואת מתג ההשתקה, ואם מחוברות אוזניות או רמקול <bdi>Bluetooth</bdi>, נתק אותם ונסה שוב.</li>
+<li>הקש <bdi>Stop</bdi> ואז <bdi>Play</bdi>. אחרי שיחת טלפון או מעבר לאפליקציה אחרת האייפון לפעמים עוצר את הצליל.</li>
+<li>סגור אפליקציות אחרות שמנגנות, ופתח את האפליקציה מחדש.</li>
+<li>בדוק שהערוץ לא מושתק (<bdi>M</bdi>), ושיש לו קטעים מסומנים במקום שבו השיר מנגן.</li>
+</ul>
+
+<h2>ייבוא לולאות</h2>
+<ul>
+<li>"<bdi>too long</bdi>": המגבלה היא 5 דקות לקובץ ו־128 תיבות ללולאה.</li>
+<li>"<bdi>Safari cannot read this format</bdi>": המר את הקובץ ל־<bdi>WAV</bdi>.</li>
+<li>הקצב או מספר התיבות לא נכונים: הקש על הלולאה ברשימה ותקן ידנית. שם קובץ עם הקצב, כמו <bdi dir="ltr">Drums_120bpm</bdi>, עוזר לזיהוי.</li>
+<li>"<bdi>too long to play together</bdi>" או קריסה: הסר ערוצים או קצר לולאות. לאייפון נגמר הזיכרון.</li>
+</ul>
+<h2>ייצוא נכשל</h2>
+<p>השאר את המסך דולק ואת האפליקציה פתוחה עד הסוף. ודא שיש מקום פנוי באייפון. אם נכשל, ייצא פחות ערוצים בכל פעם.</p>
+<h2>קובץ נעלם מהרשימה</h2>
+<p>האייפון עלול לנקות נתונים כשנגמר המקום. שחזר מגיבוי, או ייבא שוב את הקבצים המקוריים. לכן כדאי תמיד לשמור אותם.</p>
+
+<h2>גיבוי</h2>
+<p>פתח את תפריט הפרויקט (שלושת הקווים), והקש <bdi>Back up</bdi>. כל גיבוי מכיל <b>פרויקט אחד</b> עם הלולאות שלו, ולכן יש לעשות זאת בכל פרויקט. לשחזור: <bdi>Restore backup</bdi> באותו תפריט.</p>
+<p>בדף החילוץ יש גיבוי לכל הפרויקטים במקום אחד, וגם ללולאות שאינן בשום פרויקט.</p>
+<p>שמור את הקבצים מחוץ לאייפון, למשל ב־<bdi>iCloud Drive</bdi> או ב־<bdi>Google Drive</bdi>. כדאי לעשות גיבוי לפני כל עדכון גדול של <bdi>iOS</bdi>.</p>
+
+<h2>השם מתחת לסמל לא התעדכן</h2>
+<p>האייפון שומר את השם שהיה כשהוספת את האפליקציה למסך הבית. אין חובה לשנות. אם בכל זאת רוצים:</p>
+<ol>
+<li>שמור גיבוי דרך דף החילוץ, וודא שהקובץ באמת נמצא באפליקציית "קבצים".</li>
+<li>מחק את הסמל ממסך הבית.</li>
+<li>פתח ב־<bdi>Safari</bdi> את הכתובת <bdi dir="ltr">tzahor-rgb.github.io/loopsketch</bdi>, הקש על כפתור השיתוף ובחר "הוסף למסך הבית".</li>
+<li>פתח מהסמל החדש ושחזר את הגיבוי.</li>
+</ol>
+
+<h2>האתר נעלם מ־GitHub</h2>
+<p>אפליקציה שכבר מותקנת אמורה להמשיך לעבוד גם בלי האתר, כי יש לה עותק באייפון. אל תמחק אותה ואל תנקה את נתוני <bdi>Safari</bdi>. שמור את העבודה דרך דף החילוץ, ואז תן ל־Claude את קובץ הארכיון (<bdi dir="ltr">Sketcher-27-v….zip</bdi>). יש בו כל מה שצריך כדי להעלות את האפליקציה מחדש, גם במקום אחר.</p>
+<p>את הארכיון אפשר להוריד <a href="https://github.com/tzahor-rgb/loopsketch/releases">מדף הגרסאות ב־GitHub</a>, תחת <bdi>Assets</bdi>. שמור עותק גם אצלך, כי אם GitHub ייעלם גם הקובץ שם ייעלם.</p>
+
+<h2>מה לשלוח ל־Claude</h2>
+<p>פתח שיחה חדשה, צרף את קובץ הארכיון (או את הכתובת של הפרויקט), והעתק:</p>
+<pre>האפליקציה Sketcher 27 לא עובדת אצלי באייפון.
+הקוד: https://github.com/tzahor-rgb/loopsketch (או בארכיון המצורף).
+קרא קודם את TROUBLESHOOTING.md ואת CLAUDE.md אם יש.
+אני עובד רק מאייפון, בלי Mac ובלי מסוף. ענה בעברית.
+אל תשנה את הכתובת או את שמות האחסון, כדי שהעבודה שלי לא תיעלם.
+
+מה קרה: (מה הקשת, מה ציפית שיקרה, מה קרה במקום)
+ממתי: (אחרי עדכון iOS? מתי זה עבד בפעם האחרונה?)
+הדוח מדף החילוץ: (הדבק כאן)</pre>
+<p>צילום מסך עוזר מאוד. אל תצרף את קובצי העבודה שלך לפרויקט עצמו, כי הוא פומבי.</p>
+</body>
+</html>

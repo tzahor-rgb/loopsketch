@@ -13,9 +13,9 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   if (e.request.mode === 'navigate') {
-    // Newest version when online, cached version when offline or slow.
+    // Newest version when online, cached version when offline or slow. The help and rescue pages are pages of their own.
     e.respondWith((async () => {
-      const cached = await caches.open(CACHE).then(c => c.match('./'));
+      const own = await caches.open(CACHE), cached = await own.match(e.request, { ignoreSearch: true }) ?? await own.match('./');
       const net = fetch(e.request).then(r => (r.ok ? r : cached ?? r));
       if (!cached) return net;
       return Promise.race([net.catch(() => cached), new Promise(r => setTimeout(() => r(cached), 3000))]);

@@ -11,11 +11,13 @@ const offline = (): Plugin => ({
   name: 'offline',
   apply: 'build',
   generateBundle(_, bundle) {
-    const files = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
+    const files = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './help.html', './rescue.html',
       ...Object.keys(bundle).filter(f => f !== 'index.html' && !f.endsWith('.map')).map(f => './' + f)];
     const source = readFileSync('src/sw.js', 'utf8')
       .replace('__VERSION__', `${version}-${commit}`).replace('__FILES__', JSON.stringify(files));
     this.emitFile({ type: 'asset', fileName: 'sw.js', source });
+    const rescue = readFileSync('src/rescue.html', 'utf8').replace('__VERSION__', `${version}-${commit}`).replace('__FILES__', JSON.stringify(files));
+    this.emitFile({ type: 'asset', fileName: 'rescue.html', source: rescue });
   },
 });
 

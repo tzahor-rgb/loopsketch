@@ -31,12 +31,12 @@ import { TrackPanel } from './ui/trackpanel';
 
 declare const __APP_VERSION__: string;
 const splash = document.querySelector('#splash small');
-if (splash) splash.textContent = __APP_VERSION__.split(' ')[0];
+if (splash) splash.textContent = `v${__APP_VERSION__.split(' ')[0]}`;
 
 const MAX_TRACKS = 8;
 /** Extra player voice for previews, always running in sync with the song. */
 const PREVIEW = MAX_TRACKS;
-/** Long enough for a whole drum track of 128 bars from Pattern Cloner. */
+/** Long enough for a whole drum track of 128 bars from Patterner 27. */
 const MAX_SECONDS = 300;
 
 interface Track {
@@ -108,7 +108,7 @@ $('#app').innerHTML = `
     <p id="picking"></p>
     <div id="list"></div>
     <p id="storage"></p>
-    <footer>LoopSketch v${__APP_VERSION__}</footer>
+    <footer>Sketcher 27 v${__APP_VERSION__} · <a href="./help.html">Help</a> · <a href="./rescue.html">Rescue</a></footer>
     <input id="files" type="file" multiple accept="audio/*,.wav,.wave,.aif,.aiff,.aifc,.mp3" hidden>
     <input id="folder" type="file" webkitdirectory multiple hidden>
   </main>
@@ -1051,3 +1051,5 @@ drawPlayer();
 start().catch(failed('Could not open the saved loops')).finally(() => { draw(); drawLibrary(); drawPlayer(); });
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+// For index.html: everything above worked. Must stay the last line.
+document.documentElement.dataset.started = '';

@@ -5,3 +5,5 @@ dist
 *.aiff
 *.mp3
 *.m4a
+checks/out
+*.zip
