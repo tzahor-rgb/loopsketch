@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sketcher 27 rescue</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101214">
+<style>
+:root { color-scheme: dark; font: 16px/1.45 -apple-system, system-ui, sans-serif; }
+* { box-sizing: border-box; margin: 0; }
+body { background: #101214; color: #eceff1; max-width: 720px; margin: auto; padding: calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 24px); }
+h1 { font-size: 24px; } h2 { font-size: 17px; margin: 22px 0 4px; } p { color: #97a1ab; font-size: 14px; }
+button, .back { display: block; width: 100%; min-height: 52px; margin-top: 8px; padding: 8px 14px; border: 1px solid #2b3036; border-radius: 10px; background: #22262b; color: #eceff1; font: inherit; text-align: left; text-decoration: none; }
+button:disabled { opacity: .4; } button.go { background: #ffb454; border-color: #ffb454; color: #17130b; font-weight: 600; }
+.say { color: #ffb454; min-height: 21px; margin-top: 6px; } a { color: #ffb454; }
+pre { margin-top: 8px; padding: 10px; border: 1px solid #2b3036; border-radius: 10px; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+</style>
+</head>
+<body>
+<!--
+  Works on its own: no code of the app and nothing from elsewhere, so that it still runs when the app does not.
+  Keep it that way, and keep to old and plain JavaScript.
+  It only reads the owner's data. The one thing it deletes is the downloaded copy of the app itself.
+-->
+<h1>Sketcher 27 rescue</h1>
+<p>For when the app does not start or does not work. Nothing here changes your work.</p>
+<h2>1. Save your work to a file</h2>
+<p>One file for each project, with its loops. Bring them back with the project menu, then Restore backup.</p>
+<div id="work"></div>
+<p class="say" id="work-say" role="status"></p>
+<h2>2. Load the app again</h2>
+<p>Throws away the downloaded copy of the app and gets a new one. Your work stays. Needs the internet.</p>
+<button id="again">Load a new copy of the app</button>
+<p class="say" id="again-say" role="status"></p>
+<h2>3. Report for whoever repairs it</h2>
+<p>Has no names and none of your work in it.</p>
+<button id="copy" disabled>Copy the report</button>
+<p class="say" id="copy-say" role="status"></p>
+<pre id="report">Checking…</pre>
+<a class="back" href="./">Back to the app</a>
+<a class="back" href="./help.html">Help, in Hebrew</a>
+<script>
+var KEY = 'loopsketch', VERSION = '1.0.1-e09230c', FILES = ["./","./manifest.webmanifest","./icon-192.png","./icon-512.png","./apple-touch-icon.png","./help.html","./rescue.html","./assets/index-BEdeZJSp.js","./assets/analyze.worker-DSined71.js","./assets/export.worker-0crazkcQ.js","./assets/index-B_BPGgHE.css","./assets/player.worklet-iQHkeUkh.js","./assets/stretch.worker-BasEqAWB.js"];
+var $ = function (id) { return document.getElementById(id); };
+function text(e) { return e && (e.message || e.name) || String(e); }
+function button(label, act) { var b = document.createElement('button'); b.textContent = label; b.onclick = function () { act(b); }; $('work').appendChild(b); return b; }
+function day() { var d = new Date(), two = function (n) { return (n < 10 ? '0' : '') + n; }; return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()); }
+
+/** The share menu opens only right after a tap, so the file must be there before it. On a computer files are saved instead. */
+function hand(file) {
+  if (navigator.maxTouchPoints !== 0 && navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file] }).then(function () { $('work-say').textContent = 'Shared. Check that the file is where you put it.'; }, function (e) { if (e.name !== 'AbortError') { download(file); } });
+  } else download(file);
+}
+function download(file) {
+  var a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+  $('work-say').textContent = 'Downloaded as ' + file.name + '.';
+}
+
+/** One ZIP for each project, as "Back up" in the app writes it, and one for the loops that no project uses. */
+var table = []; for (var n = 0; n < 256; n++) { var c = n; for (var b = 0; b < 8; b++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; table[n] = c >>> 0; }
+function crc32(x) { var c = 0xffffffff; for (var i = 0; i < x.length; i++) c = table[(c ^ x[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+/** A plain ZIP without compression. Files are { name, bytes }. */
+function zip(files) {
+  var parts = [], index = [], at = 0, size = 0;
+  files.forEach(function (f) {
+    var name = new TextEncoder().encode(f.name), crc = crc32(f.bytes);
+    [false, true].forEach(function (central) {
+      var v = new DataView(new ArrayBuffer((central ? 46 : 30) + name.length)), o = 0;
+      function u16(x) { v.setUint16(o, x, true); o += 2; } function u32(x) { v.setUint32(o, x, true); o += 4; }
+      u32(central ? 0x02014b50 : 0x04034b50); if (central) u16(20);
+      u16(20); u16(0x0800); u16(0); u16(0); u16(0x21); u32(crc); u32(f.bytes.length); u32(f.bytes.length); u16(name.length); u16(0);
+      if (central) { u16(0); u16(0); u16(0); u32(0); u32(at); }
+      new Uint8Array(v.buffer).set(name, o);
+      if (central) { index.push(v.buffer); size += v.byteLength; at += 30 + name.length + f.bytes.length; } else parts.push(v.buffer, f.bytes);
+    });
+  });
+  var e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, at, true);
+  return new Blob(parts.concat(index, [e.buffer]), { type: 'application/zip' });
+}
+function clean(s) { return String(s).replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Untitled'; }
+function ask(r) { return new Promise(function (ok, fail) { r.onsuccess = function () { ok(r.result); }; r.onerror = function () { fail(r.error); }; }); }
+function openStore() {
+  return new Promise(function (ok, fail) {
+    var r = indexedDB.open('loopsketch');
+    // Opening one that is not there would make an empty one, which the app could not use.
+    r.onupgradeneeded = function () { r.transaction.abort(); };
+    r.onsuccess = function () { ok(r.result); };
+    r.onerror = function () { r.error && r.error.name === 'AbortError' ? ok(null) : fail(r.error); };
+    setTimeout(function () { fail(new Error('the storage does not answer. Close the app completely and open it again')); }, 8000);
+  });
+}
+var found = (async function () {
+  var db = await openStore();
+  if (!db) { $('work-say').textContent = 'There is no work on this phone.'; return 'none'; }
+  var get = function (store, key) { return ask(db.transaction([store], 'readonly').objectStore(store).get(key)); };
+  var samples = await ask(db.transaction(['samples'], 'readonly').objectStore('samples').getAll());
+  var projects = await ask(db.transaction(['state'], 'readonly').objectStore('state').getAll(IDBKeyRange.bound('project:', 'project;')));
+  if (!projects.length) { var old = await get('state', 'session'); if (old) projects = [Object.assign({ id: 'old', name: 'Project', created: 0, updated: 0 }, old)]; }
+  var inUse = {}, own = samples.filter(function (s) { return !s.demo; });
+  function offer(label, project, list) {
+    var file = null;
+    button('Prepare: ' + label, async function (b) {
+      if (file) return hand(file);
+      b.disabled = true; b.textContent = 'Preparing ' + label + '…';
+      try {
+        var files = [], entries = [], lost = [];
+        for (var i = 0; i < list.length; i++) {
+          var s = list[i];
+          if (s.demo) { entries.push(s); continue; }
+          var data = await get('files', s.id);
+          if (!data) { lost.push(s.name); continue; }
+          var path = 'loops/' + (i < 9 ? '0' : '') + (i + 1) + ' ' + clean(s.file || s.name);
+          files.push({ name: path, bytes: new Uint8Array(data) }); entries.push(Object.assign({}, s, { path: path }));
+        }
+        files.unshift({ name: 'project.json', bytes: new TextEncoder().encode(JSON.stringify({ app: 'loopsketch', format: 1, project: project, samples: entries })) });
+        file = new File([zip(files)], clean(project.name) + ' rescue ' + day() + '.zip', { type: 'application/zip' });
+        b.textContent = 'Share: ' + label + ' (' + (file.size / 1e6).toFixed(1) + ' MB)'; b.className = 'go';
+        $('work-say').textContent = lost.length ? 'The audio of these loops is gone: ' + lost.join(', ') + '.' : 'Ready. Tap the button again to share it.';
+      } catch (e) { b.textContent = 'Prepare: ' + label; $('work-say').textContent = 'That did not work: ' + text(e); }
+      b.disabled = false;
+    });
+  }
+  projects.sort(function (a, b) { return b.updated - a.updated; }).forEach(function (p) {
+    var used = samples.filter(function (s) { return p.keyFrom === s.id || p.tracks.some(function (t) { return t && t.sample === s.id; }); });
+    used.forEach(function (s) { inUse[s.id] = true; });
+    offer('project "' + p.name + '", ' + used.length + ' loops', p, used);
+  });
+  var rest = own.filter(function (s) { return !inUse[s.id]; });
+  if (rest.length) offer(rest.length + ' loops in no project', { id: 'rest', name: 'Loops in no project', bpm: 120, created: Date.now(), updated: Date.now(), tracks: [] }, rest);
+  var saw = projects.length + ' projects, ' + own.length + ' loops';
+  $('work-say').textContent = saw + '. Do this for each one.';
+  return saw;
+})();
+found.catch(function (e) { $('work-say').textContent = 'The work could not be read: ' + text(e); });
+
+$('again').onclick = async function () {
+  var say = $('again-say');
+  say.textContent = 'Checking that the app can be reached…';
+  try {
+    // Without this check a phone without a connection would be left without the app.
+    var r = await fetch('./index.html?fresh=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok || (await r.text()).indexOf('id="app"') < 0) throw new Error('the site answered ' + r.status);
+  } catch (e) { say.textContent = 'Not done, because the app cannot be downloaded now (' + text(e) + '). The copy on this phone was kept.'; return; }
+  try {
+    var regs = await navigator.serviceWorker.getRegistrations(), here = new URL('./', location.href).href;
+    for (var i = 0; i < regs.length; i++) if (regs[i].scope === here) await regs[i].unregister();
+    var keys = await caches.keys();
+    for (var k = 0; k < keys.length; k++) if (keys[k].indexOf(KEY + '-') === 0) await caches.delete(keys[k]);
+  } catch (e) { say.textContent = 'Partly done: ' + text(e); }
+  location.replace('./?fresh=' + Date.now());
+};
+
+var report = '';
+$('copy').onclick = function () {
+  navigator.clipboard.writeText(report).then(function () { $('copy-say').textContent = 'Copied. Paste it into the chat.'; }, function () { $('copy-say').textContent = 'Could not copy. Hold a finger on the text below and copy it.'; });
+};
+(async function () {
+  var lines = ['Sketcher 27 rescue report', 'Copy on this phone: ' + VERSION, 'When: ' + new Date().toISOString(), 'Address: ' + location.origin + location.pathname, 'Browser: ' + navigator.userAgent,
+    'Opened from the home screen: ' + (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches), 'Screen: ' + screen.width + 'x' + screen.height + ' at ' + devicePixelRatio, 'Online: ' + navigator.onLine];
+  async function check(name, test) { var r; try { r = await test(); r = r === true ? 'ok' : r === false ? 'MISSING' : r; } catch (e) { r = 'FAILED: ' + text(e); } lines.push(name + ': ' + r); }
+  function has(name) { return function () { return typeof window[name] !== 'undefined'; }; }
+  await check('Version on the server', async function () { var r = await fetch('./sw.js?check=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return 'answered ' + r.status; var m = /const CACHE = '[^']*?-(\d[^']*)'/.exec(await r.text()); return m ? m[1] : 'not readable'; });
+  await check('Files on the server', async function () {
+    var bad = [];
+    await Promise.all(FILES.map(async function (f) { try { var r = await fetch(f + '?check=' + Date.now(), { cache: 'no-store' }); if (!r.ok) bad.push(f + ' (' + r.status + ')'); } catch (e) { bad.push(f + ' (' + text(e) + ')'); } }));
+    return FILES.length - bad.length + ' of ' + FILES.length + (bad.length ? '. Not there: ' + bad.join(', ') : '');
+  });
+  await check('Copies kept for offline', async function () { return (await caches.keys()).join(', ') || 'none'; });
+  await check('Service worker', async function () { var r = await navigator.serviceWorker.getRegistration(); return r ? (r.active ? 'active' : 'not active') : 'none'; });
+  await check('localStorage', function () { localStorage.setItem(KEY + ':probe', '1'); localStorage.removeItem(KEY + ':probe'); return true; });
+  await check('Storage used', async function () { var e = await navigator.storage.estimate(); return (e.usage / 1e6).toFixed(1) + ' of ' + (e.quota / 1e6).toFixed(0) + ' MB, protected: ' + await navigator.storage.persisted(); });
+  await check('Work found', async function () { return await found; });
+  var need = ['AudioContext', 'OfflineAudioContext', 'AudioBufferSourceNode', 'Worker', 'indexedDB', 'structuredClone', 'CompressionStream', 'AudioWorkletNode', 'WebAssembly'];
+  for (var i = 0; i < need.length; i++) await check(need[i], has(need[i]));
+  await check('Dialogs', function () { return typeof HTMLDialogElement !== 'undefined' && !!HTMLDialogElement.prototype.showModal; });
+  await check('Sharing files', function () { return !!navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.txt', { type: 'text/plain' })] }); });
+  await check('Making sound without a speaker', async function () { var c = new OfflineAudioContext(1, 480, 48000), o = new OscillatorNode(c); o.connect(c.destination); o.start(); var x = (await c.startRendering()).getChannelData(0), m = 0; for (var i = 0; i < x.length; i++) m = Math.max(m, Math.abs(x[i])); return m > 0.5 ? true : 'SILENT'; });
+  var errors = [];
+  try { errors = JSON.parse(localStorage.getItem(KEY + ':errors') || '[]'); } catch (e) { errors = [text(e)]; }
+  lines.push('Last errors of the app: ' + (errors.length ? '' : 'none'));
+  errors.forEach(function (e) { lines.push('- ' + e); });
+  report = lines.join('\n'); $('report').textContent = report; $('copy').disabled = false;
+})();
+</script>
+</body>
+</html>
